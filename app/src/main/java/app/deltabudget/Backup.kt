@@ -12,7 +12,8 @@ data class Backup(val format: Int, val settings: Settings, val payments: List<Tx
     fun encode() = json.encodeToString(this)
 
     companion object {
-        const val FORMAT = 1
+        /** 2 added values and words to [NoteRule], without which its rules would be misread. */
+        const val FORMAT = 2
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
         /** Null if [text] is not a backup, or is from a newer version that this one may misread. */

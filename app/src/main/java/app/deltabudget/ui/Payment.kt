@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.deltabudget.Gap
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.deltabudget.Ledger
 import app.deltabudget.Rule
 import app.deltabudget.Status
@@ -60,6 +61,13 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onClose: () -> Unit) {
     val repo = LocalContext.current.repo
     var addingRule by rememberSaveable { mutableStateOf(false) }
     var choosing by rememberSaveable { mutableStateOf(false) }
+    var reading by rememberSaveable { mutableStateOf(false) }
+    val notes by repo.notes.collectAsStateWithLifecycle()
+    val note = notes.find { it.repeats(tx.key, tx.time, tx.text) }
+    if (reading && note != null) {
+        NoteSheet(note, tx, repo.settings.value.noteRules.firstOrNull { it.fits(note) }, notes, onClose = onClose)
+        return
+    }
     fun finish(changed: Tx) {
         repo.edit(changed)
         onClose()
@@ -95,6 +103,7 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onClose: () -> Unit) {
                 if (tx.incoming && tx.status == Status.COUNTED) PaysBack(tx, ledger) { choosing = true }
                 if (Ledger.isPurchase(tx)) Sharing(tx, ledger) { choosing = true }
             }
+            if (note != null) OutlinedButton({ reading = true }) { Text("Change how it is read") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ addingRule = true }) { Text("Always exclude") }
                 TextButton({ finish(tx.copy(status = Status.IGNORED)) }) { Text("Remove") }

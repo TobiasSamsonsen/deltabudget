@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -168,4 +170,14 @@ fun SearchField(query: String, onQuery: (String) -> Unit, label: String, modifie
     trailingIcon = {
         if (query.isNotEmpty()) IconButton({ onQuery("") }) { Icon(painterResource(R.drawable.ic_close), "Clear the search") }
     },
+)
+
+/** Asks before something the user made is removed, since it cannot be brought back. */
+@Composable
+fun ConfirmRemove(title: String, text: String, onRemove: () -> Unit, onClose: () -> Unit) = AlertDialog(
+    onDismissRequest = onClose,
+    title = { Text(title) },
+    text = { Text(text) },
+    confirmButton = { TextButton({ onRemove(); onClose() }) { Text("Remove") } },
+    dismissButton = { TextButton(onClose) { Text("Cancel") } },
 )

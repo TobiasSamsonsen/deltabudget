@@ -49,7 +49,7 @@ class Repo(private val context: Context) {
             db.insert(note)
             _notes.value = db.notes()
         }
-        val result = ingest(note, settings.value, txs) ?: return
+        val result = ingest(note, settings.value, txs, notes.value) ?: return
         result.exclude?.let { db.setStatus(it, Status.EXCLUDED) }
         db.insert(result.tx)
         reload()
@@ -79,11 +79,8 @@ class Repo(private val context: Context) {
         txs.find { note.repeats(it.key, it.time, it.text) }?.let { edit(it.copy(status = Status.IGNORED)) }
     }
 
-    /** From now on; a rule for the same text replaces the old one. */
-    fun addNoteRule(rule: NoteRule) = update { s ->
-        val others = s.noteRules.filterNot { it.source == rule.source && it.text.equals(rule.text, ignoreCase = true) }
-        s.copy(noteRules = listOf(rule) + others)
-    }
+    /** From now on. */
+    fun addNoteRule(rule: NoteRule, replacing: NoteRule? = null) = update { it.copy(noteRules = it.noteRules.with(rule, replacing)) }
 
     /** [gap] is given when this is the payment that explains it. */
     fun addManual(amount: Long, incoming: Boolean, payee: String, time: Long, gap: Gap? = null) {

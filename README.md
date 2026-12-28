@@ -14,8 +14,13 @@ behind your budget you are, in a permanent notification and a widget.
 - Search, totals per shop, backup to a file and export to a spreadsheet.
 - Exclude single payments, or always exclude by name or exact amount (rent).
 - A payment reported by both the bank and Vipps within 10 minutes is counted once.
-- Recent notifications can be given a meaning by hand, also ones without an amount, and rules made for similar
-  ones. Those from the chosen apps are kept for 45 days, and are not part of backups.
+- Works with any app that posts payments: tap the amount and the name in a notification, and choose words that
+  tell paid from received. New ones like it are then read the same way. Bulder, Vipps and Google Wallet have
+  presets.
+- Suggests how to read notifications of a kind it has not seen, also by comparing them with others from the same
+  app. Clear ones are put under "Needs a look" with everything filled in, to confirm or correct. Rules can be
+  edited later.
+- Recent notifications from the chosen apps are kept for 45 days, and are not part of backups.
 - Notifications that mention money but are unclear are listed under "Needs a look" instead of guessed at.
 - Every month is kept, with the budget it had.
 - The app has no internet permission and is left out of cloud backups.
@@ -53,6 +58,9 @@ as `key.b64` and `cert.b64`. Then run this, giving the password of the entry whe
 | File | |
 | --- | --- |
 | `Parser.kt` | Notification text to payment, exclusions and duplicates |
+| `Spots.kt` | Finds the values the user pointed at in new notifications |
+| `Suggest.kt` | How to read a notification of an unknown kind |
+| `Preset.kt` | The kinds of notification that work from the start |
 | `Budget.kt` | The budget calculation |
 | `Ledger.kt` | Paybacks, sharing, search and totals per shop |
 | `Gaps.kt` | Missed payments, from the balance |

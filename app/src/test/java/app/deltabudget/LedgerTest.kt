@@ -206,7 +206,8 @@ class BackupTest {
         assertEquals(b, Backup.decode(b.encode()))
         assertNull(Backup.decode("hello"))
         assertNull(Backup.decode("{}"))
-        assertNull(Backup.decode(b.copy(format = 2).encode()))
+        assertNull(Backup.decode(b.copy(format = Backup.FORMAT + 1).encode()))
+        assertEquals(txs, Backup.decode(b.copy(format = 1).encode())?.payments)
     }
 
     @Test fun table() {

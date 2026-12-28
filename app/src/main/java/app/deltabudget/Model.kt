@@ -65,23 +65,78 @@ data class Rule(val text: String, val amount: Long? = null) {
     }
 }
 
-/** What the user has said notifications from [source] containing [text] mean. */
+/**
+ * What the user has said notifications from [source] containing [text] mean. With [amountAt], [text] can be
+ * empty to fit everything from the app that has an amount there.
+ */
 @Serializable
 data class NoteRule(
     val source: String,
     val text: String,
+    /** Used when there are no words to tell by. */
     val incoming: Boolean,
+    /** Used when [nameAt] is null. */
     val name: String,
-    /** Null to read the amount from each notification. */
+    /** Null to read the amount from each notification, at [amountAt] or else wherever there is one. */
     val amount: Long? = null,
     /** False to record it without counting it. */
     val count: Boolean = true,
     /** Do not record these at all. */
     val ignore: Boolean = false,
+    val amountAt: Spot? = null,
+    val nameAt: Spot? = null,
+    /** Words that tell which way the money went. With only one of them, its absence means the opposite. */
+    val paidWord: String = "",
+    val receivedWord: String = "",
 ) {
-    fun matches(note: Note) = note.pkg == source && matches(note.text)
+    fun matches(note: Note) = note.pkg == source && when {
+        text.isNotBlank() -> note.text.contains(text.trim(), ignoreCase = true)
+        // Nothing the user wrote says that these are payments, so requests and ads are left to the parser.
+        else -> !ignore && amountAt != null && !Parser.isNotPayment(note.text)
+    }
 
-    fun matches(message: String) = text.isNotBlank() && message.contains(text.trim(), ignoreCase = true)
+    /** Whether this rule is one to handle [note]. One for a whole app leaves what its words do not settle to the parser. */
+    fun fits(note: Note) = matches(note) && (ignore || read(note)?.let { text.isNotBlank() || it.incoming != null } == true)
+
+    /** Null when the words do not settle it. */
+    fun direction(message: String): Boolean? {
+        val paid = hasWord(message, paidWord)
+        val received = hasWord(message, receivedWord)
+        return when {
+            paidWord.isBlank() && receivedWord.isBlank() -> incoming
+            receivedWord.isBlank() -> !paid
+            paidWord.isBlank() -> received
+            paid == received -> null
+            else -> received
+        }
+    }
+
+    /** The payment in [note], or null if it has no amount where this rule expects one. */
+    fun read(note: Note): Parsed? {
+        val words = Words(note)
+        val at = amountAt?.amount(words)
+        val found = when {
+            amount != null -> amount
+            amountAt != null -> at?.let { words[it].amount }
+            else -> Parser.amount(note.text)?.first
+        }?.takeIf { it > 0 } ?: return null
+        val direction = direction(note.text)
+        val payee = if (nameAt == null) name else nameAt.name(words, at)?.take(60) ?: Parser.payee(note, direction)
+        return Parsed(found, direction, payee)
+    }
+}
+
+/**
+ * Adds [rule], in place of one for the same text. Rules for a whole app come last, and there can be several,
+ * for the different forms its messages have. An edited rule keeps the place of the one it is [replacing].
+ */
+fun List<NoteRule>.with(rule: NoteRule, replacing: NoteRule? = null): List<NoteRule> {
+    val others = filterNot {
+        it != replacing && it.source == rule.source && it.text.equals(rule.text, ignoreCase = true) &&
+            (rule.text.isNotBlank() || it.amountAt == rule.amountAt && it.nameAt == rule.nameAt)
+    }
+    val all = if (replacing in others) others.map { if (it == replacing) rule else it } else listOf(rule) + others
+    return all.sortedBy { it.text.isBlank() }
 }
 
 enum class Mode { DAILY, CONTINUOUS }
@@ -99,6 +154,8 @@ data class Settings(
     val rules: List<Rule> = emptyList(),
     /** The first that matches applies. */
     val noteRules: List<NoteRule> = emptyList(),
+    /** Names of each [Preset] whose notifications are not to be recorded. */
+    val presetsOff: Set<String> = emptySet(),
     val showNotification: Boolean = true,
     /** Day of the month a budget month starts on, 1 to 28. */
     val monthStart: Int = 1,

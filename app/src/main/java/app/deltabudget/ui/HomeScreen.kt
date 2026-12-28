@@ -90,7 +90,7 @@ fun HomeScreen(
         }
         if (review.isNotEmpty()) {
             item {
-                Heading("Needs a look", "These mention money, but it is unclear if you paid or received it.")
+                Heading("Needs a look", "These look like payments, but the app is not sure. Tap to confirm or correct them.")
             }
             items(review.size, { "review${review[it].id}" }) { TxRow(review[it], ledger, onOpen, showDay = true) }
         }

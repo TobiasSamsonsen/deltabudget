@@ -39,7 +39,7 @@ data class Parsed(
  */
 object Parser {
     private const val WS = "[ \\u00A0\\u202F]"
-    private const val NUMBER =
+    internal const val NUMBER =
         "(?:\\d{1,3}(?:[ \\u00A0\\u202F.]\\d{3})+(?!\\d)|\\d{1,3}(?:,\\d{3})+(?=\\.\\d{2})|\\d{1,9})(?:[.,]\\d{1,2}(?!\\d))?"
     private const val CURRENCY = "(?:kroner|nok|kr)"
     private val before = Regex("(?<!\\p{L})([-−+]?)$CURRENCY\\.?$WS*([-−+]?)($NUMBER)", RegexOption.IGNORE_CASE)
@@ -83,6 +83,15 @@ object Parser {
     private val from = Regex("\\b(?:fra|Fra|from|From) ([\\p{Lu}\\d][^\\n]*?)$NAME_END")
     private val to = Regex("(?:^|[\\s])(?:til|Til|hos|Hos|på|at|At|to|To) ([\\p{Lu}\\d][^\\n]*?)$NAME_END")
 
+    /** Whether number [i] is what is left on an account, going by what stands before it. */
+    fun isBalance(words: Words, i: Int): Boolean {
+        val from = (0 until i).lastOrNull { words[it].inTitle != words[i].inTitle || words[it].amount != null || words[it].text == "\n" }
+        val start = from?.let { if (words[it].inTitle == words[i].inTitle) words[it].range.last + 1 else 0 } ?: 0
+        return balance.containsMatchIn(words.part(words[i].inTitle).substring(start, words[i].range.first))
+    }
+
+    fun isNotPayment(text: String) = notPayment.containsMatchIn(text)
+
     fun isRefund(text: String) = refund.containsMatchIn(text)
 
     fun amount(text: String): Pair<Long, String>? {
@@ -112,10 +121,16 @@ object Parser {
         val text = note.text
         val (amount, sign) = amount(text) ?: return null
         if (amount == 0L) return null
-        val isRefund = refund.containsMatchIn(text)
-        val direction = when {
+        val direction = direction(note, sign)
+        return Parsed(amount, direction, payee(note, direction), refund.containsMatchIn(text))
+    }
+
+    /** Which way the money went, going by the words and the [sign] of the amount. Null if unclear. */
+    fun direction(note: Note, sign: String): Boolean? {
+        val text = note.text
+        return when {
             notPayment.containsMatchIn(text) -> null
-            isRefund -> true
+            refund.containsMatchIn(text) -> true
             sign.contains('-') || sign.contains('−') -> false
             incoming.containsMatchIn(text) -> true
             outgoing.containsMatchIn(text) -> false
@@ -124,8 +139,18 @@ object Parser {
             note.pkg == WALLET -> false
             else -> null
         }
-        return Parsed(amount, direction, payee(note, direction), isRefund)
     }
+
+    /** The words in [note] that say the money came in or went out, whole. Empty if there are none. */
+    fun word(note: Note, isIncoming: Boolean): String {
+        val text = note.text
+        val m = (if (isIncoming) refund.find(text) ?: incoming.find(text) else outgoing.find(text)) ?: return ""
+        val start = text.substring(0, m.range.first).indexOfLast { !it.isLetter() } + 1
+        val end = (m.range.last + 1 until text.length).firstOrNull { !text[it].isLetter() } ?: text.length
+        return text.substring(start, end).trim()
+    }
+
+    fun soundsLikePayment(text: String) = listOf(outgoing, incoming, refund, notPayment, balance).any { it.containsMatchIn(text) }
 
     /** The text is only a shop or a sender here, so most phrases would just be misread names. */
     private fun bulder(note: Note, m: MatchResult): Parsed? {
@@ -137,7 +162,7 @@ object Parser {
         return Parsed(toOre(amount), isIncoming, payee, isRefund, toOre(balance))
     }
 
-    private fun payee(note: Note, incoming: Boolean?): String {
+    internal fun payee(note: Note, incoming: Boolean?): String {
         val text = note.text
         val name = when (incoming) {
             true -> sender.find(text) ?: from.find(text)
@@ -179,21 +204,27 @@ fun Settings.countsByItself(tx: Tx) = when {
     else -> countOtherIncome
 }
 
-/** Turns a notification into a record, or null if it is not about money or has been seen before. */
-fun ingest(note: Note, settings: Settings, known: List<Tx>): Ingested? {
+/**
+ * Turns a notification into a record, or null if it is not about money or has been seen before.
+ * [recent] is other notifications, to compare one of an unknown kind with.
+ */
+fun ingest(note: Note, settings: Settings, known: List<Tx>, recent: List<Note> = emptyList()): Ingested? {
     if (known.any { note.repeats(it.key, it.time, it.text) }) return null
-    val rule = settings.noteRules.firstOrNull { it.matches(note) }
+    // The first that can make something of it. One without an amount to read leaves it to the next.
+    val rule = settings.noteRules.firstOrNull { it.fits(note) }
     if (rule?.ignore == true) return null
-    val byRule = rule?.let { r ->
-        (r.amount ?: Parser.amount(note.text)?.first)?.takeIf { it > 0 }?.let { Parsed(it, r.incoming, r.name) }
-    }
-    val parsed = byRule ?: Parser.parse(note)?.let { directed(it, note, known) } ?: return null
+    if (rule == null && Preset.of(note)?.name in settings.presetsOff) return null
+    val byRule = rule?.read(note)
+    val read = byRule ?: Parser.parse(note)?.let { directed(it, note, known) }
+    val guess = if (rule == null && read?.incoming == null) suggest(note, recent) else null
+    // A guess is never counted by itself; it goes to the user, filled in.
+    val parsed = read ?: guess?.takeIf { it.sure }?.let { Parsed(it.amount!!, null, it.name) } ?: return null
 
     val tx = Tx(
         time = note.time,
         amount = parsed.amount,
-        incoming = parsed.incoming ?: false,
-        payee = parsed.payee,
+        incoming = parsed.incoming ?: guess?.incoming ?: false,
+        payee = guess?.name ?: parsed.payee,
         source = note.pkg,
         sourceName = note.appName,
         text = note.text,
@@ -203,7 +234,7 @@ fun ingest(note: Note, settings: Settings, known: List<Tx>): Ingested? {
     if (parsed.incoming == null) return Ingested(tx)
 
     val ruled = settings.rules.any { it.matches(tx) }
-    val counts = !ruled && if (byRule != null) rule.count else settings.countsByItself(tx)
+    val counts = !ruled && if (rule != null) rule.count else settings.countsByItself(tx)
 
     // The bank, Vipps and Wallet can all report one payment. Each app pairs with an earlier record only
     // once, so two equal purchases in a row still count as two.
