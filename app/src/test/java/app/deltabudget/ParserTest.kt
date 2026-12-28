@@ -33,6 +33,10 @@ class ParserTest {
         check(parse("1\u00A0249,90 kr (87,35 kr igjen)", "TILBUDSTORGET", BULDER, "Bulder"), 124990, false, "TILBUDSTORGET")
     }
 
+    @Test fun realBulderIncome() = check(
+        parse("\uD83C\uDF89 Inntekt har landet på konto!", "Du har fått utbetalt 12345 kr", BULDER, "Bulder"), 1234500, true, "Inntekt",
+    )
+
     @Test fun realVippsReceived() =
         check(parse("Du har fått penger", "Kari vippset deg 124,56 kr \uD83D\uDCB0", VIPPS, "Vipps"), 12456, true, "Kari")
 

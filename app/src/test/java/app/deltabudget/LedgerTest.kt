@@ -177,6 +177,12 @@ class GapTest {
         assertEquals(listOf(12L), gaps(bank(100, 1000, 0), other(MANUAL, 400, 59, key = "gap2"), bank(50, 538, 60)))
     }
 
+    @Test fun incomeMessagesWithoutBalanceExplainGaps() {
+        val income = other(BULDER, 5000, 30, true)
+        assertEquals(emptyList<Long>(), gaps(bank(100, 1000, 0), income, bank(50, 5950, 60)))
+        assertEquals(listOf(412L), gaps(bank(100, 1000, 0), income, bank(50, 5538, 60)))
+    }
+
     @Test fun moneyInAndDismissedAreQuiet() {
         assertEquals(emptyList<Long>(), gaps(bank(100, 1000, 0), bank(50, 35950, 60)))
         val a = bank(100, 1000, 0)

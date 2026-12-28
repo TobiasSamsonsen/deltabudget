@@ -41,8 +41,10 @@ fun missedPayments(txs: List<Tx>, dismissed: Set<Long>, since: Long): List<Gap> 
     }
 
     val bank = messages.map { it.first }
+    val withBalance = bank.map { it.id }.toSet()
     val elsewhere = txs.filter { tx ->
-        tx.source != bank[0].source && tx.status != Status.REVIEW && tx.status != Status.IGNORED &&
+        // Also the bank's own messages that leave out the balance, such as those about income.
+        tx.id !in withBalance && tx.status != Status.REVIEW && tx.status != Status.IGNORED &&
             tx.status != Status.DUPLICATE &&
             bank.none { it.amount == tx.amount && it.incoming == tx.incoming && abs(it.time - tx.time) <= DUPLICATE_WINDOW_MS }
     }.toMutableList()

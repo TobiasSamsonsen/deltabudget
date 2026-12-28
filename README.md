@@ -14,6 +14,8 @@ behind your budget you are, in a permanent notification and a widget.
 - Search, totals per shop, backup to a file and export to a spreadsheet.
 - Exclude single payments, or always exclude by name or exact amount (rent).
 - A payment reported by both the bank and Vipps within 10 minutes is counted once.
+- Recent notifications can be given a meaning by hand, also ones without an amount, and rules made for similar
+  ones. Those from the chosen apps are kept for 45 days, and are not part of backups.
 - Notifications that mention money but are unclear are listed under "Needs a look" instead of guessed at.
 - Every month is kept, with the budget it had.
 - The app has no internet permission and is left out of cloud backups.

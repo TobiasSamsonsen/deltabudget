@@ -12,6 +12,12 @@ data class Note(
     val body: String,
 ) {
     val text get() = listOf(title, body).filter(String::isNotBlank).joinToString("\n")
+
+    /** Whether this is [other] again: seen anew when the listener reconnects, or reposted by its app. */
+    fun repeats(other: Note) = repeats(other.key, other.time, other.text)
+
+    fun repeats(otherKey: String, otherTime: Long, otherText: String) = key == otherKey &&
+        (time == otherTime || text == otherText && abs(time - otherTime) < REPOST_WINDOW_MS)
 }
 
 /**
@@ -138,7 +144,9 @@ object Parser {
             else -> to.find(text)
         }?.groupValues?.get(1)?.trim()
         if (!name.isNullOrBlank()) return name.take(60)
-        val title = note.title.trim()
+        // Bulder: "🎉 Inntekt har landet på konto!"
+        if (note.title.contains("inntekt", ignoreCase = true)) return "Inntekt"
+        val title = note.title.dropWhile { !it.isLetterOrDigit() }.trim()
         val generic = title.isBlank() || title.equals(note.appName, true) || amount(title) != null ||
             outgoing.containsMatchIn(title) || this.incoming.containsMatchIn(title) || notPayment.containsMatchIn(title)
         return if (generic) note.appName else title.take(60)
@@ -173,13 +181,13 @@ fun Settings.countsByItself(tx: Tx) = when {
 
 /** Turns a notification into a record, or null if it is not about money or has been seen before. */
 fun ingest(note: Note, settings: Settings, known: List<Tx>): Ingested? {
-    val parsed = Parser.parse(note)?.let { directed(it, note, known) } ?: return null
-    // Apps repost the same notification to update it, and the listener sees them all again when it reconnects.
-    val seen = known.any {
-        it.key == note.key &&
-            (it.time == note.time || it.text == note.text && abs(it.time - note.time) < REPOST_WINDOW_MS)
+    if (known.any { note.repeats(it.key, it.time, it.text) }) return null
+    val rule = settings.noteRules.firstOrNull { it.matches(note) }
+    if (rule?.ignore == true) return null
+    val byRule = rule?.let { r ->
+        (r.amount ?: Parser.amount(note.text)?.first)?.takeIf { it > 0 }?.let { Parsed(it, r.incoming, r.name) }
     }
-    if (seen) return null
+    val parsed = byRule ?: Parser.parse(note)?.let { directed(it, note, known) } ?: return null
 
     val tx = Tx(
         time = note.time,
@@ -195,7 +203,7 @@ fun ingest(note: Note, settings: Settings, known: List<Tx>): Ingested? {
     if (parsed.incoming == null) return Ingested(tx)
 
     val ruled = settings.rules.any { it.matches(tx) }
-    val counts = !ruled && settings.countsByItself(tx)
+    val counts = !ruled && if (byRule != null) rule.count else settings.countsByItself(tx)
 
     // The bank, Vipps and Wallet can all report one payment. Each app pairs with an earlier record only
     // once, so two equal purchases in a row still count as two.

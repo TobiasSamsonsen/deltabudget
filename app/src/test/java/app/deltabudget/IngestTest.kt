@@ -72,5 +72,28 @@ class IngestTest {
         assertEquals(false, txs.last().incoming)
     }
 
+    @Test fun userRulesDecideWhatNotificationsMean() {
+        assertNull(post(BULDER, "Den er på konto", 0, title = "Lønn"))
+        settings = Settings(noteRules = listOf(NoteRule(BULDER, "lønn", true, "Jobb", 800_000)))
+        assertEquals(Status.COUNTED, post(BULDER, "Den er på konto", 60, title = "Lønn for januar"))
+        assertEquals(Tx(txs.size.toLong(), 60 * 60_000L, 800_000, true, "Jobb", BULDER, BULDER, "Lønn for januar\nDen er på konto", "${BULDER}60", Status.COUNTED), txs.last())
+        // Another app's messages are not affected
+        assertNull(post(VIPPS, "Lønn", 61))
+
+        // The amount is read when the rule has none, whatever the app would have made of the text
+        settings = Settings(noteRules = listOf(NoteRule(BULDER, "Inntekt har landet", true, "Lånekassen", count = false)))
+        assertEquals(Status.EXCLUDED, post(BULDER, "Du har fått utbetalt 12345 kr", 120, title = "Inntekt har landet på konto!"))
+        assertEquals(1_234_500L, txs.last().amount)
+        settings = Settings(noteRules = listOf(NoteRule(BULDER, "gebyr", false, "Gebyr")))
+        assertEquals(Status.COUNTED, post(BULDER, "Gebyr 35 kr", 180))
+        assertNull(post(BULDER, "Gebyr kommer", 181))
+
+        settings = Settings(noteRules = listOf(NoteRule(VIPPS, "ber om", false, "", ignore = true)))
+        assertNull(post(VIPPS, "Kari ber om 50 kr", 200))
+        // Exclusions still apply on top
+        settings = Settings(rules = listOf(Rule("Jobb")), noteRules = listOf(NoteRule(BULDER, "lønn", true, "Jobb", 800_000)))
+        assertEquals(Status.EXCLUDED, post(BULDER, "Lønn", 300))
+    }
+
     @Test fun unclearGoesToReview() = assertEquals(Status.REVIEW, post("bank", "Kiwi 249 kr", 0))
 }

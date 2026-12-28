@@ -58,7 +58,7 @@ private enum class Dialog { BUDGET, APPS, RULE, MONTH }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(settings: Settings, s: Snapshot, now: Long, modifier: Modifier) {
+fun SettingsScreen(settings: Settings, s: Snapshot, now: Long, onNotes: () -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val repo = context.repo
     val month = s.month
@@ -140,6 +140,7 @@ fun SettingsScreen(settings: Settings, s: Snapshot, now: Long, modifier: Modifie
         }
         val names = remember(settings.sources) { settings.sources.mapNotNull { appLabel(context, it) }.sorted() }
         LinkRow("Apps to read", names.joinToString().ifEmpty { "None installed" }) { dialog = Dialog.APPS }
+        LinkRow("Recent notifications", "Choose what they mean, and make rules for similar ones", onNotes)
         LinkRow("Notification access", if (hasListenerAccess(context)) "Allowed" else "Not allowed") { openListenerSettings(context) }
 
         Section("Your data")

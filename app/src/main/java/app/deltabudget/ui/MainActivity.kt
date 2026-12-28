@@ -85,6 +85,7 @@ private fun Root() {
     var tab by rememberSaveable { mutableStateOf(Tab.BUDGET) }
     var month by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
+    var showNotes by rememberSaveable { mutableStateOf(false) }
     var openTx by rememberSaveable { mutableStateOf<Long?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var fillGap by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -93,8 +94,9 @@ private fun Root() {
     }
 
     val shownMonth = month?.takeIf { tab == Tab.HISTORY }?.let(YearMonth::parse)
-    BackHandler(tab != Tab.BUDGET) {
+    BackHandler(tab != Tab.BUDGET || showNotes) {
         when {
+            showNotes -> showNotes = false
             shownMonth != null -> month = null
             tab == Tab.HISTORY && query.isNotEmpty() -> query = ""
             else -> tab = Tab.BUDGET
@@ -107,6 +109,7 @@ private fun Root() {
                 title = {
                     Text(
                         when {
+                            showNotes -> "Notifications"
                             shownMonth != null -> settings.title(shownMonth)
                             tab == Tab.BUDGET -> settings.title(settings.monthOf(now.date()))
                             else -> tab.label
@@ -114,8 +117,13 @@ private fun Root() {
                     )
                 },
                 navigationIcon = {
-                    if (shownMonth != null) {
-                        IconButton({ month = null }) { Icon(painterResource(R.drawable.ic_back), "Back") }
+                    if (showNotes || shownMonth != null) {
+                        IconButton({ if (showNotes) showNotes = false else month = null }) { Icon(painterResource(R.drawable.ic_back), "Back") }
+                    }
+                },
+                actions = {
+                    if (tab == Tab.BUDGET && !showNotes) {
+                        IconButton({ showNotes = true }) { Icon(painterResource(R.drawable.ic_notifications), "Recent notifications") }
                     }
                 },
             )
@@ -125,7 +133,7 @@ private fun Root() {
                 Tab.entries.forEach {
                     NavigationBarItem(
                         selected = tab == it,
-                        onClick = { month = null; tab = it },
+                        onClick = { month = null; showNotes = false; tab = it },
                         icon = { Icon(painterResource(it.icon), null) },
                         label = { Text(it.label) },
                     )
@@ -133,14 +141,15 @@ private fun Root() {
             }
         },
         floatingActionButton = {
-            if (tab == Tab.BUDGET) {
+            if (tab == Tab.BUDGET && !showNotes) {
                 FloatingActionButton({ adding = true }) { Icon(painterResource(R.drawable.ic_add), "Add a payment") }
             }
         },
     ) { padding ->
         val modifier = Modifier.padding(padding).consumeWindowInsets(padding)
         when {
-            tab == Tab.SETTINGS -> SettingsScreen(settings, snapshot(settings, ledger, now), now, modifier)
+            showNotes -> NotificationsScreen(settings, ledger, modifier)
+            tab == Tab.SETTINGS -> SettingsScreen(settings, snapshot(settings, ledger, now), now, { showNotes = true }, modifier)
             shownMonth != null -> MonthScreen(
                 settings, snapshot(settings, ledger, now, shownMonth), ledger, { openTx = it.id },
                 onShop = { query = it; month = null }, modifier,

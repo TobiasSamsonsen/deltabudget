@@ -13,8 +13,8 @@ android {
         // 31 is the first release with the Material You system colours the widget is themed with.
         minSdk = 31
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
     buildTypes {
         release {

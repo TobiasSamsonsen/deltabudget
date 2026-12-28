@@ -65,6 +65,25 @@ data class Rule(val text: String, val amount: Long? = null) {
     }
 }
 
+/** What the user has said notifications from [source] containing [text] mean. */
+@Serializable
+data class NoteRule(
+    val source: String,
+    val text: String,
+    val incoming: Boolean,
+    val name: String,
+    /** Null to read the amount from each notification. */
+    val amount: Long? = null,
+    /** False to record it without counting it. */
+    val count: Boolean = true,
+    /** Do not record these at all. */
+    val ignore: Boolean = false,
+) {
+    fun matches(note: Note) = note.pkg == source && matches(note.text)
+
+    fun matches(message: String) = text.isNotBlank() && message.contains(text.trim(), ignoreCase = true)
+}
+
 enum class Mode { DAILY, CONTINUOUS }
 
 @Serializable
@@ -78,6 +97,8 @@ data class Settings(
     val countVipps: Boolean = true,
     val countOtherIncome: Boolean = false,
     val rules: List<Rule> = emptyList(),
+    /** The first that matches applies. */
+    val noteRules: List<NoteRule> = emptyList(),
     val showNotification: Boolean = true,
     /** Day of the month a budget month starts on, 1 to 28. */
     val monthStart: Int = 1,

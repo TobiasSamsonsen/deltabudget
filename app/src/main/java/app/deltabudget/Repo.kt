@@ -24,6 +24,11 @@ class Repo(private val context: Context) {
     val ledger: StateFlow<Ledger> = _ledger.asStateFlow()
     private val txs get() = ledger.value.txs
 
+    private val _notes = MutableStateFlow(db.notes())
+
+    /** Recent notifications from the chosen apps, about money or not. Newest first. */
+    val notes: StateFlow<List<Note>> = _notes.asStateFlow()
+
     private val _settings = MutableStateFlow(loadSettings())
     val settings: StateFlow<Settings> = _settings.asStateFlow()
 
@@ -39,11 +44,45 @@ class Repo(private val context: Context) {
     }
 
     fun onNotification(note: Note) {
-        if (note.pkg !in settings.value.sources) return
+        if (note.pkg !in settings.value.sources || note.text.isBlank()) return
+        if (notes.value.none(note::repeats)) {
+            db.insert(note)
+            _notes.value = db.notes()
+        }
         val result = ingest(note, settings.value, txs) ?: return
         result.exclude?.let { db.setStatus(it, Status.EXCLUDED) }
         db.insert(result.tx)
         reload()
+    }
+
+    /** Records what the user says [note] means, in place of what the app made of it. */
+    fun record(note: Note, amount: Long, incoming: Boolean, name: String, count: Boolean) {
+        val old = txs.find { note.repeats(it.key, it.time, it.text) }
+        val status = when {
+            count -> Status.COUNTED
+            old?.status == Status.DUPLICATE -> Status.DUPLICATE
+            else -> Status.EXCLUDED
+        }
+        val tx = (old ?: Tx(0, note.time, 0, incoming, "", note.pkg, note.appName, note.text, note.key, status))
+            .copy(amount = amount, payee = name, status = status)
+        when {
+            old != null && old.incoming == incoming -> db.update(tx)
+            old != null -> db.update(tx.copy(incoming = incoming, linkedTo = null, askLink = false, shares = 1))
+            incoming && count && tx.viaVipps -> db.insert(linked(tx, ledger.value))
+            else -> db.insert(tx)
+        }
+        reload()
+    }
+
+    /** Removes what was recorded for [note], if anything. */
+    fun ignore(note: Note) {
+        txs.find { note.repeats(it.key, it.time, it.text) }?.let { edit(it.copy(status = Status.IGNORED)) }
+    }
+
+    /** From now on; a rule for the same text replaces the old one. */
+    fun addNoteRule(rule: NoteRule) = update { s ->
+        val others = s.noteRules.filterNot { it.source == rule.source && it.text.equals(rule.text, ignoreCase = true) }
+        s.copy(noteRules = listOf(rule) + others)
     }
 
     /** [gap] is given when this is the payment that explains it. */
@@ -120,14 +159,17 @@ class Repo(private val context: Context) {
     fun snapshot(now: Long = System.currentTimeMillis()) = snapshot(settings.value, ledger.value, now)
 }
 
-private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", null, 2) {
+private const val NOTES_KEPT = 200
+private const val NOTE_DAYS = 45
+
+private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE tx (id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, amount INTEGER NOT NULL,
                incoming INTEGER NOT NULL, payee TEXT NOT NULL, source TEXT NOT NULL, sourceName TEXT NOT NULL,
                text TEXT NOT NULL, key TEXT NOT NULL, status TEXT NOT NULL, duplicateOf INTEGER)""",
         )
-        onUpgrade(db, 1, 2)
+        onUpgrade(db, 1, 3)
     }
 
     /** Each version adds to the one before, so that a new database takes the same steps as an old one. */
@@ -136,6 +178,18 @@ private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", nu
             db.execSQL("ALTER TABLE tx ADD COLUMN linkedTo INTEGER")
             db.execSQL("ALTER TABLE tx ADD COLUMN askLink INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE tx ADD COLUMN shares INTEGER NOT NULL DEFAULT 1")
+        }
+        if (oldVersion < 3) {
+            db.execSQL(
+                """CREATE TABLE note (id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, source TEXT NOT NULL,
+                   sourceName TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL)""",
+            )
+            // Start with those that became payments. Their title is the first line of the text.
+            db.execSQL(
+                """INSERT INTO note (time, source, sourceName, key, title, body)
+                   SELECT time, source, sourceName, key, substr(text, 1, instr(text || char(10), char(10)) - 1),
+                   substr(text, instr(text || char(10), char(10)) + 1) FROM tx WHERE source != '$MANUAL' AND text != ''""",
+            )
         }
     }
 
@@ -162,6 +216,35 @@ private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", nu
                 ),
             )
         }
+    }
+
+    fun notes(): List<Note> = readableDatabase.rawQuery(
+        "SELECT source, sourceName, key, time, title, body FROM note ORDER BY time DESC, id DESC", null,
+    ).use { c ->
+        buildList {
+            while (c.moveToNext()) {
+                add(Note(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getString(4), c.getString(5)))
+            }
+        }
+    }
+
+    /** Keeps the last [NOTES_KEPT], and none that are older than [NOTE_DAYS] days. */
+    fun insert(note: Note) = writableDatabase.run {
+        insertOrThrow(
+            "note", null,
+            ContentValues().apply {
+                put("time", note.time)
+                put("source", note.pkg)
+                put("sourceName", note.appName)
+                put("key", note.key)
+                put("title", note.title)
+                put("body", note.body)
+            },
+        )
+        delete(
+            "note", "time < ? OR id NOT IN (SELECT id FROM note ORDER BY time DESC LIMIT $NOTES_KEPT)",
+            arrayOf("${System.currentTimeMillis() - NOTE_DAYS * DAY_MS}"),
+        )
     }
 
     private fun values(tx: Tx) = ContentValues().apply {
