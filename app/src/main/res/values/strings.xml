@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Delta Budget</string>
+    <string name="widget_name">Budget delta</string>
+    <string name="widget_description">How far ahead of or behind your budget you are</string>
+    <string name="preview_delta">+240 kr</string>
+    <string name="preview_today">60 kr today</string>
+</resources>

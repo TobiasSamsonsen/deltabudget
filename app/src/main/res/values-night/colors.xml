@@ -1,0 +1,12 @@
+<resources>
+    <color name="window">@android:color/system_neutral1_900</color>
+    <color name="positive">#5CC98A</color>
+    <color name="negative">#F2766B</color>
+    <color name="positive_text">#84DDA8</color>
+    <color name="negative_text">#FFB4AB</color>
+    <color name="track">#40AAAAAA</color>
+    <color name="widget_background">@android:color/system_neutral1_800</color>
+    <color name="widget_text">@android:color/system_neutral1_50</color>
+    <color name="widget_text_secondary">@android:color/system_neutral2_200</color>
+    <color name="tick">@android:color/system_neutral2_300</color>
+</resources>

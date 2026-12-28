@@ -1,0 +1,219 @@
+package app.deltabudget
+
+import kotlin.math.abs
+
+/** The parts of a notification that matter here. */
+data class Note(
+    val pkg: String,
+    val appName: String,
+    val key: String,
+    val time: Long,
+    val title: String,
+    val body: String,
+) {
+    val text get() = listOf(title, body).filter(String::isNotBlank).joinToString("\n")
+}
+
+/**
+ * [incoming] is null when the direction could not be determined. [balance] is what the bank said was left
+ * on the account afterwards.
+ */
+data class Parsed(
+    val amount: Long,
+    val incoming: Boolean?,
+    val payee: String,
+    val refund: Boolean = false,
+    val balance: Long? = null,
+)
+
+/**
+ * Finds the payment in a notification. Bulder's purchases have a fixed form; for everything else the
+ * wordings are not known, so this looks for general Norwegian and English phrases. What it is unsure about gets no direction
+ * and is put before the user instead of being guessed at.
+ */
+object Parser {
+    private const val WS = "[ \\u00A0\\u202F]"
+    private const val NUMBER =
+        "(?:\\d{1,3}(?:[ \\u00A0\\u202F.]\\d{3})+(?!\\d)|\\d{1,3}(?:,\\d{3})+(?=\\.\\d{2})|\\d{1,9})(?:[.,]\\d{1,2}(?!\\d))?"
+    private const val CURRENCY = "(?:kroner|nok|kr)"
+    private val before = Regex("(?<!\\p{L})([-−+]?)$CURRENCY\\.?$WS*([-−+]?)($NUMBER)", RegexOption.IGNORE_CASE)
+    private val after =
+        Regex("(?<![\\d.,])([-−+]?)($NUMBER)$WS*(?:,-|$CURRENCY(?!\\p{L}))", RegexOption.IGNORE_CASE)
+    private val shortDate = Regex("""\d{1,2}\.\d{1,2}""")
+
+    /** Bulder: "124,56 kr (4 321,50 kr igjen)", with the shop as the text. */
+    private val bulder =
+        Regex("([-−+]?)($NUMBER)$WS*kr$WS*\\([-−]?($NUMBER)$WS*kr igjen\\)", RegexOption.IGNORE_CASE)
+
+    /** What a stored Bulder message said was left on the account. Its title is the first line. */
+    fun balance(text: String): Long? =
+        bulder.matchEntire(text.substringBefore('\n').trim())?.groupValues?.get(3)?.let(::toOre)
+
+    private fun phrases(vararg p: String) = Regex(p.joinToString("|"), RegexOption.IGNORE_CASE)
+
+    private val balance = phrases("saldo", "balance", "disponib", "tilgjengelig", "available", "beløpsgrense", "limit")
+
+    /** Mentions an amount, but no money has moved. */
+    private val notPayment = phrases(
+        "forespørsel", "ber (deg )?om", "bedt (deg )?om", "request", "faktura", "invoice", "forfall", "\\bdue\\b",
+        "godkjenn", "approve", "bekreft", "confirm", "\\bkode", "\\bcode", "avvist", "avslått", "declined",
+        "ikke gjennomført", "mislyk", "mislykke", "failed", "rabatt", "discount", "tilbud", "kampanje", "\\bvinn",
+        "påminnelse", "reminder", "venter på", "ikke dekning", "ikke nok", "insufficient",
+    )
+    private val refund = phrases("refu", "tilbakebetal", "kreditert", "\\breturn")
+    private val incoming = phrases(
+        "(sendte|sendt|vippset|vippsa|betalte|betalt|overførte|overført) (til )?deg", "til deg", "mottatt", "mottok",
+        "du fikk", "har fått", "innbetal", "innskudd", "satt inn", "inn på", "gått inn", "\\blønn",
+        "received", "sent you", "paid you", "deposit", "to you\\b", "incoming", "\\bsalary",
+    )
+    private val outgoing = phrases(
+        "du betalte", "du har betalt", "betalt", "betaling", "kjøp", "trukket", "trekk", "belast", "brukt",
+        "du sendte", "du har sendt", "sendt", "overfør", "utbetal", "ut av konto", "uttak", "reserver",
+        "purchase", "paid", "payment", "spent", "charged", "you sent", "withdraw", "debited", "transaction",
+    )
+
+    private const val NAME_END = "(?= med | for | kl\\.? | den | på konto| fra konto| til konto| with | on | using |[,\\n(]|[.!](?: |\\n|$)|$)"
+    private val sender = Regex("(?:^|\\n|[.!:] )([\\p{Lu}][^\\n.!:\\d]{1,40}?) (?:har |has )?(?:sendte|sendt|vippset|betalte|overførte|sent|paid) (?:deg|you)")
+    private val from = Regex("\\b(?:fra|Fra|from|From) ([\\p{Lu}\\d][^\\n]*?)$NAME_END")
+    private val to = Regex("(?:^|[\\s])(?:til|Til|hos|Hos|på|at|At|to|To) ([\\p{Lu}\\d][^\\n]*?)$NAME_END")
+
+    fun isRefund(text: String) = refund.containsMatchIn(text)
+
+    fun amount(text: String): Pair<Long, String>? {
+        var pos = 0
+        while (pos < text.length) {
+            val a = after.find(text, pos)
+            val b = before.find(text, pos)
+            // In "12.12 kr 249,00" the first number is a date, not twelve kroner.
+            val aIsDate = a != null && b != null && b.range.first in a.range && shortDate.matches(a.groupValues[2])
+            val m = when {
+                a == null || aIsDate -> b
+                b == null -> a
+                else -> if (a.range.first <= b.range.first) a else b
+            } ?: return null
+            val context = text.substring(pos, m.range.first).substringAfterLast('\n').substringAfterLast(". ")
+            if (!balance.containsMatchIn(context)) {
+                val g = m.groupValues
+                return if (m === a) toOre(g[2]) to g[1] else toOre(g[3]) to (g[1] + g[2])
+            }
+            pos = m.range.last + 1
+        }
+        return null
+    }
+
+    fun parse(note: Note): Parsed? {
+        bulder.matchEntire(note.title.trim())?.let { return bulder(note, it) }
+        val text = note.text
+        val (amount, sign) = amount(text) ?: return null
+        if (amount == 0L) return null
+        val isRefund = refund.containsMatchIn(text)
+        val direction = when {
+            notPayment.containsMatchIn(text) -> null
+            isRefund -> true
+            sign.contains('-') || sign.contains('−') -> false
+            incoming.containsMatchIn(text) -> true
+            outgoing.containsMatchIn(text) -> false
+            sign.contains('+') -> true
+            // Google Wallet only posts the shop, the amount and the card.
+            note.pkg == WALLET -> false
+            else -> null
+        }
+        return Parsed(amount, direction, payee(note, direction), isRefund)
+    }
+
+    /** The text is only a shop or a sender here, so most phrases would just be misread names. */
+    private fun bulder(note: Note, m: MatchResult): Parsed? {
+        val (sign, amount, balance) = m.destructured
+        if (toOre(amount) == 0L) return null
+        val isRefund = refund.containsMatchIn(note.body)
+        val isIncoming = sign == "+" || isRefund || sign.isEmpty() && incoming.containsMatchIn(note.body)
+        val payee = note.body.lineSequence().first().trim().take(60).ifEmpty { note.appName }
+        return Parsed(toOre(amount), isIncoming, payee, isRefund, toOre(balance))
+    }
+
+    private fun payee(note: Note, incoming: Boolean?): String {
+        val text = note.text
+        val name = when (incoming) {
+            true -> sender.find(text) ?: from.find(text)
+            else -> to.find(text)
+        }?.groupValues?.get(1)?.trim()
+        if (!name.isNullOrBlank()) return name.take(60)
+        val title = note.title.trim()
+        val generic = title.isBlank() || title.equals(note.appName, true) || amount(title) != null ||
+            outgoing.containsMatchIn(title) || this.incoming.containsMatchIn(title) || notPayment.containsMatchIn(title)
+        return if (generic) note.appName else title.take(60)
+    }
+}
+
+/** What to do with a notification: record [tx], and maybe [exclude] the copy another app reported earlier. */
+data class Ingested(val tx: Tx, val exclude: Long? = null)
+
+internal const val DUPLICATE_WINDOW_MS = 10 * 60_000L
+private const val REPOST_WINDOW_MS = 60_000L
+
+/**
+ * Bulder does not say which way the money went, but the balance does: it has gone up by the amount since
+ * the message before. Without a match, for instance after a payment that was not notified, nothing changes.
+ */
+private fun directed(parsed: Parsed, note: Note, known: List<Tx>): Parsed {
+    val balance = parsed.balance ?: return parsed
+    val previous = known.filter { it.source == note.pkg && it.time < note.time }.sortedByDescending { it.time }
+        .firstNotNullOfOrNull { Parser.balance(it.text) }
+    return if (previous != null && balance - previous == parsed.amount) parsed.copy(incoming = true) else parsed
+}
+
+val Tx.viaVipps get() = source == VIPPS || text.contains("vipps", ignoreCase = true)
+
+/** Whether a payment counts when no rule, link or choice of the user says otherwise. */
+fun Settings.countsByItself(tx: Tx) = when {
+    !tx.incoming || tx.source == MANUAL || Parser.isRefund(tx.text) -> true
+    tx.viaVipps -> countVipps
+    else -> countOtherIncome
+}
+
+/** Turns a notification into a record, or null if it is not about money or has been seen before. */
+fun ingest(note: Note, settings: Settings, known: List<Tx>): Ingested? {
+    val parsed = Parser.parse(note)?.let { directed(it, note, known) } ?: return null
+    // Apps repost the same notification to update it, and the listener sees them all again when it reconnects.
+    val seen = known.any {
+        it.key == note.key &&
+            (it.time == note.time || it.text == note.text && abs(it.time - note.time) < REPOST_WINDOW_MS)
+    }
+    if (seen) return null
+
+    val tx = Tx(
+        time = note.time,
+        amount = parsed.amount,
+        incoming = parsed.incoming ?: false,
+        payee = parsed.payee,
+        source = note.pkg,
+        sourceName = note.appName,
+        text = note.text,
+        key = note.key,
+        status = Status.REVIEW,
+    )
+    if (parsed.incoming == null) return Ingested(tx)
+
+    val ruled = settings.rules.any { it.matches(tx) }
+    val counts = !ruled && settings.countsByItself(tx)
+
+    // The bank, Vipps and Wallet can all report one payment. Each app pairs with an earlier record only
+    // once, so two equal purchases in a row still count as two.
+    val original = known.filter { o ->
+        o.source != note.pkg && o.source != MANUAL && o.incoming == tx.incoming && o.amount == tx.amount &&
+            abs(o.time - tx.time) <= DUPLICATE_WINDOW_MS &&
+            // Income the bank reported but which does not count must not hide the Vipps message that does.
+            (o.status == Status.COUNTED || o.status == Status.EXCLUDED && !tx.incoming) &&
+            known.none { it.source == note.pkg && it.duplicateOf == o.id }
+    }.minByOrNull { abs(it.time - tx.time) }
+
+    return when {
+        original != null -> Ingested(
+            tx.copy(status = Status.DUPLICATE, duplicateOf = original.id),
+            exclude = original.id.takeIf { ruled && original.status == Status.COUNTED },
+        )
+        !counts -> Ingested(tx.copy(status = Status.EXCLUDED))
+        tx.incoming && tx.viaVipps -> Ingested(linked(tx.copy(status = Status.COUNTED), Ledger(known)))
+        else -> Ingested(tx.copy(status = Status.COUNTED))
+    }
+}

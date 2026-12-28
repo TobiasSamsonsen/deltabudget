@@ -1,0 +1,48 @@
+# Delta Budget
+
+An Android app that reads payment notifications from Bulder and Vipps and always shows how far ahead of or
+behind your budget you are, in a permanent notification and a widget.
+
+- **Per day**: a whole day's budget is added at midnight. **Continuous**: it is added every 15 minutes.
+- Money received on Vipps goes back into the budget. Salary and transfers do not, unless turned on.
+- Money received is linked to the purchase it pays back, when the amount makes that clear. Otherwise the app
+  asks, or you pick people from the purchase, searching by name or amount. It then counts on the day of the
+  purchase, and not at all if the purchase is excluded.
+- Mark a purchase as shared to see what you are still owed.
+- What is left of a month, or overspent, carries over to the next. Months can start on payday.
+- The balance in Bulder's messages is used to find payments there was no notification about.
+- Search, totals per shop, backup to a file and export to a spreadsheet.
+- Exclude single payments, or always exclude by name or exact amount (rent).
+- A payment reported by both the bank and Vipps within 10 minutes is counted once.
+- Notifications that mention money but are unclear are listed under "Needs a look" instead of guessed at.
+- Every month is kept, with the budget it had.
+- The app has no internet permission and is left out of cloud backups.
+
+## Install
+
+Needs Android 12 or later.
+
+    ./gradlew assembleRelease
+    adb install app/build/outputs/apk/release/app-release.apk
+
+Then set a budget and allow notification access. If the APK was opened on the phone instead of installed with
+adb, Android blocks that switch at first: App info > menu > Allow restricted settings.
+
+The release is signed with this computer's debug key (`~/.android/debug.keystore`). Keep it: updates must be
+signed with the same key, or the app has to be uninstalled, which deletes its data.
+
+## Code
+
+| File | |
+| --- | --- |
+| `Parser.kt` | Notification text to payment, exclusions and duplicates |
+| `Budget.kt` | The budget calculation |
+| `Ledger.kt` | Paybacks, sharing, search and totals per shop |
+| `Gaps.kt` | Missed payments, from the balance |
+| `Backup.kt` | Backup and spreadsheet formats |
+| `PaymentListener.kt` | Receives the notifications |
+| `Surfaces.kt` | Notification, widget and the 15 minute tick |
+| `Repo.kt` | Storage |
+| `ui/` | The app itself |
+
+If a notification is read wrongly, add its text to `ParserTest.kt` and adjust the phrases in `Parser.kt`.

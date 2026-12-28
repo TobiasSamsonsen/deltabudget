@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.DeltaBudget" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window</item>
+    </style>
+    <style name="Bar" parent="android:Widget.ProgressBar.Horizontal">
+        <item name="android:minHeight">4dp</item>
+        <item name="android:max">1000</item>
+    </style>
+</resources>
