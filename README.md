@@ -63,3 +63,7 @@ as `key.b64` and `cert.b64`. Then run this, giving the password of the entry whe
 | `ui/` | The app itself |
 
 If a notification is read wrongly, add its text to `ParserTest.kt` and adjust the phrases in `Parser.kt`.
+
+## License
+
+[MIT](LICENSE)
