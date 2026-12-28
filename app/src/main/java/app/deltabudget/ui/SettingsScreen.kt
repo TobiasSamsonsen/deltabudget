@@ -63,7 +63,7 @@ private enum class Dialog { BUDGET, APPS, RULE, MONTH }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(settings: Settings, s: Snapshot, now: Long, onNotes: () -> Unit, modifier: Modifier) {
+fun SettingsScreen(settings: Settings, s: Snapshot, now: Long, onNotes: () -> Unit, onCategories: () -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val repo = context.repo
     val month = s.month
@@ -130,6 +130,9 @@ fun SettingsScreen(settings: Settings, s: Snapshot, now: Long, onNotes: () -> Un
             if (rules == 0) "See what was read, and correct it" else "$rules ${if (rules == 1) "rule" else "rules"} of your own", onClick = onNotes,
         )
 
+        Section("Spending")
+        LinkRow("Categories", "Names, limits and the shops in them", onClick = onCategories)
+
         Section("Money you receive")
         SwitchItem("Count Vipps", "When a friend pays their share, it goes back into your budget", settings.countVipps) { on ->
             repo.update { it.copy(countVipps = on) }
@@ -154,6 +157,11 @@ fun SettingsScreen(settings: Settings, s: Snapshot, now: Long, onNotes: () -> Un
         Section("Delta bar")
         SwitchItem("Show as a notification", "Silent, and always there", settings.showNotification) { on ->
             repo.update { it.copy(showNotification = on) }
+        }
+        if (settings.showNotification) {
+            SwitchItem("Include the latest payment", "Change its category or split it from the notification. Hidden while the phone is locked.", settings.showLatest) { on ->
+                repo.update { it.copy(showLatest = on) }
+            }
         }
         val widgets = AppWidgetManager.getInstance(context)
         if (widgets.isRequestPinAppWidgetSupported) {

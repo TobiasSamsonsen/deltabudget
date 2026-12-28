@@ -8,7 +8,14 @@ behind your budget you are, in a permanent notification and a widget.
 - Money received is linked to the purchase it pays back, when the amount makes that clear. Otherwise the app
   asks, or you pick people from the purchase, searching by name or amount. It then counts on the day of the
   purchase, and not at all if the purchase is excluded.
+- Paybacks are shown as part of the purchase, which counts, also in its category, as what you paid yourself.
 - Mark a purchase as shared to see what you are still owed.
+- Every payment gets a category by its shop. Several hundred Norwegian shops and chains are known; choose for one
+  that is not, and all payments to it follow.
+- The Spending tab shows what each month went to, compared with your usual month, with a limit per category if
+  you want one. Categories can be renamed, added and merged.
+- Split a payment by typing the part that was for something else (45+39,90) and tapping its category. The rest
+  stays. This also works from the notification, without opening the app.
 - What is left of a month, or overspent, carries over to the next. Months can start on payday.
 - The balance in Bulder's messages is used to find payments there was no notification about.
 - Search, totals per shop, backup to a file and export to a spreadsheet.
@@ -63,6 +70,8 @@ as `key.b64` and `cert.b64`. Then run this, giving the password of the entry whe
 | `Preset.kt` | The kinds of notification that work from the start |
 | `Budget.kt` | The budget calculation |
 | `Ledger.kt` | Paybacks, sharing, search and totals per shop |
+| `Categories.kt` | The categories, and which shops belong in them |
+| `Spending.kt` | What the money went to, splitting and comparing |
 | `Gaps.kt` | Missed payments, from the balance |
 | `Backup.kt` | Backup and spreadsheet formats |
 | `PaymentListener.kt` | Receives the notifications |
@@ -71,6 +80,7 @@ as `key.b64` and `cert.b64`. Then run this, giving the password of the entry whe
 | `ui/` | The app itself |
 
 If a notification is read wrongly, add its text to `ParserTest.kt` and adjust the phrases in `Parser.kt`.
+If a shop is missing or in the wrong category, change the lists in `Categories.kt`.
 
 ## License
 

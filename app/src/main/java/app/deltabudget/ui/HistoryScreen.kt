@@ -114,7 +114,7 @@ fun MonthScreen(
     onShop: (String) -> Unit,
     modifier: Modifier,
 ) {
-    val list = ledger.txs.filter { settings.monthOf(it.time.date()) == s.month && it.status != Status.IGNORED }
+    val list = ledger.txs.filter { settings.monthOf(it.time.date()) == s.month && it.status != Status.IGNORED && !ledger.isMerged(it) }
     var byShop by rememberSaveable { mutableStateOf(false) }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item { MonthSummary(null, s, s.month == settings.monthOf(LocalDate.now()), Modifier.padding(16.dp)) }

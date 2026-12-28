@@ -89,6 +89,18 @@ class LedgerTest {
         assertEquals(-20000L, snapshot(settings, Ledger(listOf(dinner.copy(status = Status.IGNORED), back)), now).spent)
     }
 
+    @Test fun paybacksAreShownWithThePurchase() {
+        val dinner = purchase(1, 40000, at(10, 31))
+        val back = vipps(2, 20000, at(11, 2), 1)
+        val bank = vipps(3, 20000, at(11, 2)).copy(source = BULDER, status = Status.DUPLICATE, duplicateOf = 2)
+        val gift = vipps(4, 5000, at(11, 3))
+        val l = Ledger(listOf(dinner, back, bank, gift, bank.copy(id = 5, duplicateOf = 4)))
+        assertEquals(listOf(2L, 3L), l.txs.filter(l::isMerged).map { it.id })
+        // On its own again when unlinked, or when the purchase is gone
+        assertEquals(0, Ledger(listOf(dinner, back.copy(linkedTo = null), bank)).run { txs.count(::isMerged) })
+        assertEquals(0, Ledger(listOf(dinner.copy(status = Status.IGNORED), back, bank)).run { txs.count(::isMerged) })
+    }
+
     @Test fun carriesOver() {
         val s = Settings(budgets = mapOf("2026-09" to 3_000_000L, "2026-10" to 3_100_000L, "2026-11" to 3_000_000L), startDay = LocalDate.of(2026, 9, 21).toEpochDay())
         val l = Ledger(listOf(purchase(1, 900_000, at(9, 25)), purchase(2, 3_500_000, at(10, 5)), purchase(3, 50_000, at(11, 1))))
@@ -208,12 +220,22 @@ class BackupTest {
         assertNull(Backup.decode("{}"))
         assertNull(Backup.decode(b.copy(format = Backup.FORMAT + 1).encode()))
         assertEquals(txs, Backup.decode(b.copy(format = 1).encode())?.payments)
+        // From before there were categories
+        val old = """{"format":2,"settings":{"startDay":3},"payments":[{"id":1,"time":2,"amount":3,"incoming":false,"payee":"KIWI",
+            "source":"a","sourceName":"A","text":"","key":"k","status":"COUNTED"}]}"""
+        assertEquals(DEFAULT_CATEGORIES, Backup.decode(old)?.settings?.categories)
+        assertEquals(Tx(1, 2, 3, false, "KIWI", "a", "A", "", "k", Status.COUNTED), Backup.decode(old)?.payments?.single())
+        val sorted = b.copy(
+            settings = b.settings.withoutCategory("fun", null).withShopRule("kiwi", "gifts"),
+            payments = listOf(txs[0].copy(category = "home", parts = listOf(Part("alcohol", 5)))),
+        )
+        assertEquals(sorted, Backup.decode(sorted.encode()))
     }
 
     @Test fun table() {
         val lines = csv(Ledger(txs)).removePrefix("\uFEFF").trim().split("\r\n")
         assertEquals(3, lines.size)
-        assertEquals("2026-11-01;12:00;\"'=Kafé; \"\"Ny\"\"\";-400,50;yes;200,25;\"\";\"Bulder\";\"\"", lines[1])
-        assertEquals("2026-11-02;12:00;\"Kari\";200,25;yes;;\"'=Kafé; \"\"Ny\"\"\";\"Vipps\";\"\"", lines[2])
+        assertEquals("2026-11-01;12:00;\"'=Kafé; \"\"Ny\"\"\";-400,50;yes;200,25;\"\";\"Bulder\";\"\";\"Eating out\";\"\"", lines[1])
+        assertEquals("2026-11-02;12:00;\"Kari\";200,25;yes;;\"'=Kafé; \"\"Ny\"\"\";\"Vipps\";\"\";\"\";\"\"", lines[2])
     }
 }

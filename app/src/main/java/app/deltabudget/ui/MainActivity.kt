@@ -1,5 +1,6 @@
 package app.deltabudget.ui
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -16,11 +17,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -34,22 +41,35 @@ import androidx.compose.ui.res.painterResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.deltabudget.Categorizer
 import app.deltabudget.R
 import app.deltabudget.Surfaces
 import app.deltabudget.missedPayments
 import app.deltabudget.repo
 import app.deltabudget.snapshot
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import java.time.YearMonth
 
 class MainActivity : ComponentActivity() {
+    /** The payment to categorise, when opened from the notification for that. */
+    private var asked by mutableStateOf<Long?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        asked = askedFor(intent)
+    }
+
+    private fun askedFor(intent: Intent) = intent.getLongExtra(Surfaces.EXTRA_TX, -1).takeIf { it >= 0 }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) asked = askedFor(intent)
         enableEdgeToEdge()
         setContent {
             val dark = isSystemInDarkTheme()
             val context = LocalContext.current
-            MaterialTheme(if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)) { Root() }
+            MaterialTheme(if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)) { Root(asked) { asked = null } }
         }
     }
 
@@ -62,12 +82,13 @@ class MainActivity : ComponentActivity() {
 private enum class Tab(val label: String, val icon: Int) {
     BUDGET("Budget", R.drawable.ic_delta),
     HISTORY("History", R.drawable.ic_history),
+    SPENDING("Spending", R.drawable.ic_spending),
     SETTINGS("Settings", R.drawable.ic_settings),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Root() {
+private fun Root(asked: Long?, onAsked: () -> Unit) {
     val repo = LocalContext.current.repo
     val settings by repo.settings.collectAsStateWithLifecycle()
     val ledger by repo.ledger.collectAsStateWithLifecycle()
@@ -88,16 +109,47 @@ private fun Root() {
     var showNotes by rememberSaveable { mutableStateOf(false) }
     var openTx by rememberSaveable { mutableStateOf<Long?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
+    var categorising by rememberSaveable { mutableStateOf<Long?>(null) }
+    var spendingMonth by rememberSaveable { mutableStateOf<String?>(null) }
+    var category by rememberSaveable { mutableStateOf<String?>(null) }
+    var sorting by rememberSaveable { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
     var fillGap by rememberSaveable { mutableStateOf<Long?>(null) }
+    LaunchedEffect(asked) {
+        if (asked != null) {
+            openTx = null
+            categorising = asked
+            onAsked()
+        }
+    }
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(repo) {
+        repo.changes.collectLatest {
+            val more = it.more
+            if (snackbar.showSnackbar(it.text, more?.first ?: "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
+                (more?.second ?: it.undo)()
+            }
+        }
+    }
+    val categorizing = remember(settings, ledger) { Categorizing(Categorizer(settings, ledger)) { categorising = it.id } }
     val gaps = remember(ledger, settings.dismissedGaps, now.date()) {
         missedPayments(ledger.txs, settings.dismissedGaps, now - 31 * 24 * 3_600_000L)
     }
 
     val shownMonth = month?.takeIf { tab == Tab.HISTORY }?.let(YearMonth::parse)
+    val shownSpending = spendingMonth?.let(YearMonth::parse) ?: settings.monthOf(now.date())
+    // Screens on top of a tab, which the arrow and the back gesture both close.
+    val isDeeper = showNotes || editing || shownMonth != null || tab == Tab.SPENDING && (sorting || category != null)
+    fun close() = when {
+        showNotes -> showNotes = false
+        editing -> editing = false
+        tab == Tab.SPENDING && sorting -> sorting = false
+        tab == Tab.SPENDING -> category = null
+        else -> month = null
+    }
     BackHandler(tab != Tab.BUDGET || showNotes) {
         when {
-            showNotes -> showNotes = false
-            shownMonth != null -> month = null
+            isDeeper -> close()
             tab == Tab.HISTORY && query.isNotEmpty() -> query = ""
             else -> tab = Tab.BUDGET
         }
@@ -110,6 +162,9 @@ private fun Root() {
                     Text(
                         when {
                             showNotes -> "Notifications"
+                            editing -> "Categories"
+                            tab == Tab.SPENDING && sorting -> "Shops to sort"
+                            tab == Tab.SPENDING && category != null -> categorizing.of.name(category)
                             shownMonth != null -> settings.title(shownMonth)
                             tab == Tab.BUDGET -> settings.title(settings.monthOf(now.date()))
                             else -> tab.label
@@ -117,14 +172,15 @@ private fun Root() {
                     )
                 },
                 navigationIcon = {
-                    if (showNotes || shownMonth != null) {
-                        IconButton({ if (showNotes) showNotes = false else month = null }) { Icon(painterResource(R.drawable.ic_back), "Back") }
+                    if (isDeeper) {
+                        IconButton({ close() }) { Icon(painterResource(R.drawable.ic_back), "Back") }
                     }
                 },
                 actions = {
                     if (tab == Tab.BUDGET && !showNotes) {
                         IconButton({ showNotes = true }) { Icon(painterResource(R.drawable.ic_notifications), "Recent notifications") }
                     }
+                    if (tab == Tab.SPENDING && !isDeeper) TextButton({ editing = true }) { Text("Edit") }
                 },
             )
         },
@@ -133,13 +189,22 @@ private fun Root() {
                 Tab.entries.forEach {
                     NavigationBarItem(
                         selected = tab == it,
-                        onClick = { month = null; showNotes = false; tab = it },
+                        onClick = {
+                            month = null
+                            spendingMonth = null
+                            category = null
+                            showNotes = false
+                            sorting = false
+                            editing = false
+                            tab = it
+                        },
                         icon = { Icon(painterResource(it.icon), null) },
                         label = { Text(it.label) },
                     )
                 }
             }
         },
+        snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
             if (tab == Tab.BUDGET && !showNotes) {
                 FloatingActionButton({ adding = true }) { Icon(painterResource(R.drawable.ic_add), "Add a payment") }
@@ -147,9 +212,17 @@ private fun Root() {
         },
     ) { padding ->
         val modifier = Modifier.padding(padding).consumeWindowInsets(padding)
-        when {
+        CompositionLocalProvider(LocalCategorizing provides categorizing) { when {
             showNotes -> NotificationsScreen(settings, ledger, modifier)
-            tab == Tab.SETTINGS -> SettingsScreen(settings, snapshot(settings, ledger, now), now, { showNotes = true }, modifier)
+            editing -> CategoriesScreen(settings, settings.monthOf(now.date()), modifier)
+            tab == Tab.SPENDING && sorting -> SortScreen(modifier)
+            tab == Tab.SPENDING && category != null -> CategoryScreen(
+                settings, ledger, now, shownSpending, category?.ifEmpty { null }, { openTx = it.id }, modifier,
+            )
+            tab == Tab.SPENDING -> SpendingScreen(
+                settings, ledger, now, shownSpending, { spendingMonth = it.toString() }, { category = it.orEmpty() }, { sorting = true }, modifier,
+            )
+            tab == Tab.SETTINGS -> SettingsScreen(settings, snapshot(settings, ledger, now), now, { showNotes = true }, { editing = true }, modifier)
             shownMonth != null -> MonthScreen(
                 settings, snapshot(settings, ledger, now, shownMonth), ledger, { openTx = it.id },
                 onShop = { query = it; month = null }, modifier,
@@ -158,10 +231,14 @@ private fun Root() {
                 settings, ledger, now, query, { query = it }, { month = it.toString() }, { openTx = it.id }, modifier,
             )
             else -> HomeScreen(settings, snapshot(settings, ledger, now), ledger, gaps, { openTx = it.id }, { fillGap = it.id }, modifier)
-        }
+        } }
     }
 
-    ledger.txs.find { it.id == openTx }?.let { TxSheet(it, ledger, now) { openTx = null } }
-    gaps.find { it.id == fillGap }?.let { AddDialog(now, it) { fillGap = null } }
-    if (adding) AddDialog(now) { adding = false }
+    CompositionLocalProvider(LocalCategorizing provides categorizing) {
+
+        ledger.txs.find { it.id == openTx }?.let { TxSheet(it, ledger, now, { tx -> openTx = null; categorising = tx.id }) { openTx = null } }
+        ledger.txs.find { it.id == categorising }?.let { CategorySheet(it, categorizing.of) { categorising = null } }
+        gaps.find { it.id == fillGap }?.let { AddDialog(now, it) { fillGap = null } }
+        if (adding) AddDialog(now) { adding = false }
+    }
 }

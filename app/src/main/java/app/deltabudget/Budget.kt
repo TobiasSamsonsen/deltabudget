@@ -86,7 +86,8 @@ private fun monthAlone(settings: Settings, ledger: Ledger, now: Long, month: Yea
         }
     }
 
-    val counted = ledger.counted.filter { ledger.time(it) in from until end }
+    val window = settings.window(month, zone)
+    val counted = ledger.counted.filter { ledger.time(it) in window }
     val today = now.toDate(zone)
     return Snapshot(
         month = month,

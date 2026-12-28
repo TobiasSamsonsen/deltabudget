@@ -23,6 +23,15 @@ class Ledger(val txs: List<Tx>) {
 
     fun received(purchase: Tx): List<Tx> = received[purchase.id].orEmpty()
 
+    /**
+     * Whether [tx] is shown as part of a purchase and not by itself: money that pays it back, and another
+     * app's report of that money.
+     */
+    fun isMerged(tx: Tx): Boolean {
+        val payback = if (tx.status == Status.DUPLICATE) byId[tx.duplicateOf] else tx
+        return payback != null && payback.status == Status.COUNTED && purchaseOf(payback) != null
+    }
+
     /** What the purchase cost after what others have paid back. */
     fun cost(purchase: Tx) = purchase.amount - received(purchase).sumOf { it.amount }
 

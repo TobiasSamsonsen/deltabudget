@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -27,7 +29,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,6 +51,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 
 fun Long.date(): LocalDate = toDate()
 
@@ -115,11 +122,14 @@ fun Ledger.effect(tx: Tx): Long = when {
     else -> cost(tx)
 }
 
+/** [part] is how much of the payment belongs where it is shown, if not simply all of it. */
 @Composable
-fun TxRow(tx: Tx, ledger: Ledger, onClick: (Tx) -> Unit, showDay: Boolean = false) {
+fun TxRow(tx: Tx, ledger: Ledger, onClick: (Tx) -> Unit, showDay: Boolean = false, part: Long? = null) {
+    val categorizing = LocalCategorizing.current
+    val isSplit = categorizing.of.split(tx).size > 1
     val counted = ledger.counts(tx)
     val purchase = ledger.purchaseOf(tx)
-    val paidBack = ledger.received(tx).isNotEmpty()
+    val paidBack = ledger.received(tx)
     val owed = ledger.owed(tx)
     val notes = listOfNotNull(
         when (tx.status) {
@@ -129,15 +139,35 @@ fun TxRow(tx: Tx, ledger: Ledger, onClick: (Tx) -> Unit, showDay: Boolean = fals
             else -> null
         },
         purchase?.let { "For ${it.payee}" },
-        if (paidBack) "${money(tx.amount, ore = true)} minus paybacks" else null,
+        if (paidBack.isEmpty()) {
+            null
+        } else {
+            val who = paidBack.map { it.payee }.distinct().let { if (it.size == 1) it[0] else "${it.size} people" }
+            "${money(tx.amount, ore = true)}, $who paid ${money(paidBack.sumOf { it.amount }, ore = true)}"
+        },
         if (owed > 0) "${money(owed)} owed to you" else null,
+        if (!isSplit) null else if (part != null) "Part of ${money(tx.amount, ore = true)}" else "Split",
     )
     ListItem(
         headlineContent = { Text(tx.payee, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingContent = {
+            // Until it is settled that there was a payment, there is nothing to categorise.
+            val canChange = tx.status == Status.COUNTED || tx.status == Status.EXCLUDED
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable(onClickLabel = "Change category") { if (canChange) categorizing.open(tx) else onClick(tx) }
+                    .clearAndSetSemantics {
+                        contentDescription = "Category: ${categorizing.of.describe(tx)}"
+                        role = Role.Button
+                        onClick("Change category") { if (canChange) categorizing.open(tx) else onClick(tx); true }
+                    },
+                contentAlignment = Alignment.Center,
+            ) { Text(categorizing.of.emoji(tx), style = MaterialTheme.typography.titleLarge) }
+        },
         supportingContent = { Text((listOf(if (showDay) tx.time.date().title() else tx.time.clock(), tx.sourceName) + notes).joinToString(" · ")) },
         trailingContent = {
             Text(
-                (if (tx.incoming) "+" else "") + money(if (tx.incoming) tx.amount else ledger.cost(tx), ore = true),
+                (if (tx.incoming) "+" else "") + money(part?.let(::abs) ?: if (tx.incoming) tx.amount else ledger.cost(tx), ore = true),
                 style = MaterialTheme.typography.titleMedium,
                 color = when {
                     !counted || purchase != null -> MaterialTheme.colorScheme.onSurfaceVariant

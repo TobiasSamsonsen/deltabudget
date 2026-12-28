@@ -2,6 +2,7 @@ package app.deltabudget.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,12 +14,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -38,12 +42,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.deltabudget.Gap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.deltabudget.Ledger
 import app.deltabudget.Rule
+import app.deltabudget.Shops
 import app.deltabudget.Status
 import app.deltabudget.Tx
 import app.deltabudget.match
@@ -53,11 +59,12 @@ import app.deltabudget.parseMoney
 import app.deltabudget.paybacksFor
 import app.deltabudget.repo
 import app.deltabudget.startMillis
+import app.deltabudget.withValidParts
 
 /** One payment: what the notification said, and whether it counts. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onClose: () -> Unit) {
+fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onClose: () -> Unit) {
     val repo = LocalContext.current.repo
     var addingRule by rememberSaveable { mutableStateOf(false) }
     var choosing by rememberSaveable { mutableStateOf(false) }
@@ -88,6 +95,21 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onClose: () -> Unit) {
             }
             if (tx.text.isNotBlank()) Text(tx.text, style = MaterialTheme.typography.bodyMedium)
 
+            if (tx.status == Status.COUNTED || tx.status == Status.EXCLUDED) {
+                val categorizer = LocalCategorizing.current.of
+                OutlinedCard({ onCategory(tx) }, Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                        Text(categorizer.emoji(tx), Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge)
+                        Column {
+                            Text(categorizer.describe(tx), style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                if (tx.incoming) "Tap to change" else "Tap to change or split",
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
             if (tx.status == Status.REVIEW) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button({ finish(tx.copy(status = Status.COUNTED, incoming = false)) }) { Text("I paid this") }
@@ -98,7 +120,7 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onClose: () -> Unit) {
                     repo.edit(tx.copy(status = if (it) Status.COUNTED else Status.EXCLUDED))
                 }
                 SwitchRow("Money I received", null, tx.incoming) {
-                    repo.edit(tx.copy(incoming = it, linkedTo = null, askLink = false, shares = 1))
+                    repo.edit(tx.copy(incoming = it, linkedTo = null, askLink = false, shares = 1).withValidParts())
                 }
                 if (tx.incoming && tx.status == Status.COUNTED) PaysBack(tx, ledger) { choosing = true }
                 if (Ledger.isPurchase(tx)) Sharing(tx, ledger) { choosing = true }
@@ -351,6 +373,9 @@ fun AddDialog(now: Long, gap: Gap? = null, onClose: () -> Unit) {
     var incoming by rememberSaveable { mutableStateOf(false) }
     var amount by rememberSaveable { mutableStateOf(gap?.let { money(it.amount, ore = true).removeSuffix("\u00A0kr") }.orEmpty()) }
     var payee by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf<String?>(null) }
+    val categorizer = LocalCategorizing.current.of
+    var choosing by remember { mutableStateOf(false) }
     val parsed = parseMoney(amount)?.takeIf { it > 0 }
     AlertDialog(
         onDismissRequest = onClose,
@@ -366,11 +391,20 @@ fun AddDialog(now: Long, gap: Gap? = null, onClose: () -> Unit) {
                 }
                 MoneyField(amount, { amount = it }, "Amount")
                 OutlinedTextField(payee, { payee = it }, label = { Text("Description") }, singleLine = true)
+                if (!incoming) Box {
+                    val found = categorizer[category] ?: categorizer[categorizer.current(Shops.category(payee, categorizer.learned))]
+                    OutlinedButton({ choosing = true }, Modifier.fillMaxWidth()) { Text(found?.let { "${it.emoji} ${it.name}" } ?: "Choose a category") }
+                    DropdownMenu(choosing, { choosing = false }) {
+                        categorizer.settings.categories.forEach { c ->
+                            DropdownMenuItem({ Text("${c.emoji}  ${c.name}") }, { category = c.id; choosing = false })
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton({
-                repo.addManual(parsed!!, incoming, payee.trim().ifEmpty { if (incoming) "Received" else "Payment" }, gap?.until ?: now, gap)
+                repo.addManual(parsed!!, incoming, payee.trim().ifEmpty { if (incoming) "Received" else "Payment" }, gap?.until ?: now, gap, category.takeIf { !incoming })
                 onClose()
             }, enabled = parsed != null) { Text("Add") }
         },

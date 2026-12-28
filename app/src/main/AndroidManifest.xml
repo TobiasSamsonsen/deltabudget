@@ -58,6 +58,10 @@
         </receiver>
 
         <receiver
+            android:name=".CategoryReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".DeltaWidget"
             android:exported="false"
             android:label="@string/widget_name">

@@ -11,14 +11,14 @@ import android.service.notification.StatusBarNotification
 
 /** Bound by the system for as long as notification access is granted, which also keeps the app running. */
 class PaymentListener : NotificationListenerService() {
-    /** Brings the delta up to date the moment the phone is looked at; alarms wait while it sleeps. */
+    /** Brings the delta up to date the moment the phone is looked at, since alarms wait while it sleeps, and shows more once it is unlocked. */
     private val screenOn = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = Surfaces.refresh(context)
     }
 
     override fun onCreate() {
         super.onCreate()
-        registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
+        registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_USER_PRESENT) })
     }
 
     override fun onDestroy() {

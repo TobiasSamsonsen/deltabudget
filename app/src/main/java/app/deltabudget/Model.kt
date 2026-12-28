@@ -53,6 +53,10 @@ data class Tx(
     val askLink: Boolean = false,
     /** On a purchase: how many people share it, the user included. */
     val shares: Int = 1,
+    /** The user's own choice for this payment only. Otherwise [Categorizer] goes by the shop. */
+    val category: String? = null,
+    /** On a purchase: what of it belongs in other categories. */
+    val parts: List<Part> = emptyList(),
 )
 
 /** Excludes payments whose text contains [text], and, if [amount] is set, that are exactly that large. */
@@ -165,6 +169,14 @@ data class Settings(
     val carryResets: Set<String> = emptySet(),
     /** Gaps in the balance the user has said were not spending; see [missedPayments]. */
     val dismissedGaps: Set<Long> = emptySet(),
+    val categories: List<Category> = DEFAULT_CATEGORIES,
+    val shopRules: List<ShopRule> = emptyList(),
+    /** Removed categories and where what was in them went; empty for uncategorised. */
+    val movedCategories: Map<String, String> = emptyMap(),
+    /** Whether the notification also has the latest payment, to categorise it from there. */
+    val showLatest: Boolean = true,
+    /** The day, as an epoch day, the question about unknown shops was put away on. */
+    val askedAway: Long = 0,
 ) {
     fun budgetFor(month: YearMonth): Long =
         budgets.filterKeys { it <= month.toString() }.maxByOrNull { it.key }?.value
@@ -176,6 +188,11 @@ data class Settings(
         YearMonth.from(date).let { if (date.dayOfMonth < monthStart) it.minusMonths(1) else it }
 
     fun firstDay(month: YearMonth): LocalDate = month.atDay(monthStart)
+
+    /** The time within a budget month that counts. The one the app was installed in starts on that day. */
+    fun window(month: YearMonth, zone: ZoneId = ZoneId.systemDefault()): LongRange =
+        maxOf(firstDay(month), minOf(LocalDate.ofEpochDay(startDay), firstDay(month.plusMonths(1)))).startMillis(zone) until
+            firstDay(month.plusMonths(1)).startMillis(zone)
 
     fun daysIn(month: YearMonth): Int = (firstDay(month.plusMonths(1)).toEpochDay() - firstDay(month).toEpochDay()).toInt()
 

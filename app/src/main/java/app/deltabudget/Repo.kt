@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,10 +65,10 @@ class Repo(private val context: Context) {
             else -> Status.EXCLUDED
         }
         val tx = (old ?: Tx(0, note.time, 0, incoming, "", note.pkg, note.appName, note.text, note.key, status))
-            .copy(amount = amount, payee = name, status = status)
+            .copy(amount = amount, payee = name, status = status).withValidParts()
         when {
             old != null && old.incoming == incoming -> db.update(tx)
-            old != null -> db.update(tx.copy(incoming = incoming, linkedTo = null, askLink = false, shares = 1))
+            old != null -> db.update(tx.copy(incoming = incoming, linkedTo = null, askLink = false, shares = 1).withValidParts())
             incoming && count && tx.viaVipps -> db.insert(linked(tx, ledger.value))
             else -> db.insert(tx)
         }
@@ -83,9 +84,9 @@ class Repo(private val context: Context) {
     fun addNoteRule(rule: NoteRule, replacing: NoteRule? = null) = update { it.copy(noteRules = it.noteRules.with(rule, replacing)) }
 
     /** [gap] is given when this is the payment that explains it. */
-    fun addManual(amount: Long, incoming: Boolean, payee: String, time: Long, gap: Gap? = null) {
+    fun addManual(amount: Long, incoming: Boolean, payee: String, time: Long, gap: Gap? = null, category: String? = null) {
         val key = if (gap != null) "$GAP_KEY${gap.id}" else "$MANUAL$time"
-        val tx = Tx(0, time, amount, incoming, payee, MANUAL, "Added by you", "", key, Status.COUNTED)
+        val tx = Tx(0, time, amount, incoming, payee, MANUAL, "Added by you", "", key, Status.COUNTED, category = category)
         val excluded = settings.value.rules.any { it.matches(tx) }
         db.insert(if (excluded) tx.copy(status = Status.EXCLUDED) else tx)
         reload()
@@ -135,6 +136,71 @@ class Repo(private val context: Context) {
         update { backup.settings }
     }
 
+    /** What was last done to a category, for the user to undo or extend. */
+    val changes = MutableSharedFlow<Change>(extraBufferCapacity = 8)
+
+    /**
+     * Puts what is left of [tx] after its parts in [category]. For a shop that is not known yet this is learned,
+     * unless [everywhere] says otherwise; for others it is more likely that this one payment is different.
+     */
+    fun categorise(tx: Tx, category: String, everywhere: Boolean? = null): Change {
+        val categorizer = Categorizer(settings.value, ledger.value)
+        val shop = categorizer.shop(tx).takeIf { !tx.incoming }
+        val to = categorizer[category]!!.name
+        val name = categorizer.name(tx)
+        val previous = settings.value.shopRules.find { it.shop == shop }?.category
+        val undo = {
+            if (shop != null) _settings.value = settings.value.withShopRule(shop, previous).also(::save)
+            restoreCategory(tx)
+        }
+        if (shop != null && everywhere ?: (categorizer.main(tx) == null)) {
+            _settings.value = settings.value.withShopRule(shop, category).also(::save)
+            edit(tx.copy(category = null))
+            return Change("$name is now $to", tx.id, undo)
+        }
+        edit(tx.copy(category = category))
+        val all = if (shop == null) null else fun() { ledger.value.txs.find { it.id == tx.id }?.let { changes.tryEmit(categorise(it, category, true)) } }
+        return Change(if (all == null) "Now $to" else "Only this one is now $to", tx.id, undo, all?.let { "All from $name" to it })
+    }
+
+    /** Puts [amount] of [tx] in [category]. Null if it is more than there is. */
+    fun split(tx: Tx, category: String, amount: Long): Change? {
+        edit(tx.withPart(category, amount) ?: return null)
+        val to = Categorizer(settings.value, ledger.value)[category]!!.name
+        return Change("${money(amount, ore = true)} is now $to", tx.id, { restoreCategory(tx) })
+    }
+
+    private var answer: Answer? = null
+
+    /** What the user did about [tx] in the notification, or the [problem] with it. */
+    fun answered(tx: Tx, change: Change?, problem: String? = null) {
+        answer = Answer(tx.id, System.currentTimeMillis(), change, problem)
+        if (change != null) prefs.edit { putLong("handled", tx.id) }
+    }
+
+    fun undoLatest(tx: Tx) {
+        answer?.takeIf { it.tx == tx.id }?.change?.undo?.invoke()
+        answer = null
+        prefs.edit { remove("handled") }
+    }
+
+    /** The newest payment, for the notification to ask about. Null once it is dealt with or old. */
+    fun latest(now: Long = System.currentTimeMillis()): Latest? {
+        if (!settings.value.showLatest) return null
+        val tx = txs.firstOrNull { it.status == Status.COUNTED && !it.incoming && it.source != MANUAL }?.takeIf { now - it.time < LATEST_MS } ?: return null
+        val categorizer = Categorizer(settings.value, ledger.value)
+        val name = categorizer.name(tx)
+        val recent = answer?.takeIf { it.tx == tx.id && now - it.time < ANSWER_MS }
+        if (recent?.change != null) return Latest(tx, recent.change.text.let { if (it.startsWith(name)) it else "$name: $it" }, done = true, canUndo = true)
+        if (prefs.getLong("handled", -1) == tx.id) return null
+        val category = categorizer.split(tx).joinToString(" + ") { categorizer[it.category]?.name ?: "what was it?" }
+        return Latest(tx, recent?.problem ?: "$name ${money(tx.amount, ore = true)} · $category", done = false, canUndo = false)
+    }
+
+    private fun restoreCategory(old: Tx) {
+        txs.find { it.id == old.id }?.let { edit(it.copy(category = old.category, parts = old.parts).withValidParts()) }
+    }
+
     fun edit(tx: Tx) {
         db.update(tx)
         reload()
@@ -156,17 +222,28 @@ class Repo(private val context: Context) {
     fun snapshot(now: Long = System.currentTimeMillis()) = snapshot(settings.value, ledger.value, now)
 }
 
+/** The latest payment as the notification shows it. [done] is when the user has just dealt with it there. */
+class Latest(val tx: Tx, val text: String, val done: Boolean, val canUndo: Boolean)
+
+private class Answer(val tx: Long, val time: Long, val change: Change?, val problem: String?)
+
+private const val LATEST_MS = 12 * 3_600_000L
+private const val ANSWER_MS = 5 * 60_000L
+
+/** [more] is what else can be done, and what to call it. */
+class Change(val text: String, val tx: Long, val undo: () -> Unit, val more: Pair<String, () -> Unit>? = null)
+
 private const val NOTES_KEPT = 200
 private const val NOTE_DAYS = 45
 
-private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", null, 3) {
+private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE tx (id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, amount INTEGER NOT NULL,
                incoming INTEGER NOT NULL, payee TEXT NOT NULL, source TEXT NOT NULL, sourceName TEXT NOT NULL,
                text TEXT NOT NULL, key TEXT NOT NULL, status TEXT NOT NULL, duplicateOf INTEGER)""",
         )
-        onUpgrade(db, 1, 3)
+        onUpgrade(db, 1, 4)
     }
 
     /** Each version adds to the one before, so that a new database takes the same steps as an old one. */
@@ -187,6 +264,10 @@ private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", nu
                    SELECT time, source, sourceName, key, substr(text, 1, instr(text || char(10), char(10)) - 1),
                    substr(text, instr(text || char(10), char(10)) + 1) FROM tx WHERE source != '$MANUAL' AND text != ''""",
             )
+        }
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE tx ADD COLUMN category TEXT")
+            db.execSQL("ALTER TABLE tx ADD COLUMN parts TEXT NOT NULL DEFAULT ''")
         }
     }
 
@@ -210,6 +291,8 @@ private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", nu
                     linkedTo = col("linkedTo").let { if (c.isNull(it)) null else c.getLong(it) },
                     askLink = c.getInt(col("askLink")) == 1,
                     shares = c.getInt(col("shares")),
+                    category = c.getString(col("category")),
+                    parts = c.getString(col("parts")).let { if (it.isEmpty()) emptyList() else Json.decodeFromString(it) },
                 ),
             )
         }
@@ -258,6 +341,8 @@ private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", nu
         put("linkedTo", tx.linkedTo)
         put("askLink", tx.askLink)
         put("shares", tx.shares)
+        put("category", tx.category)
+        put("parts", if (tx.parts.isEmpty()) "" else Json.encodeToString(tx.parts))
     }
 
     fun insert(tx: Tx) = writableDatabase.insertOrThrow("tx", null, values(tx))

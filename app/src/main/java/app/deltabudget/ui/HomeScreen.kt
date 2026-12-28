@@ -52,6 +52,7 @@ import app.deltabudget.Tx
 import app.deltabudget.money
 import app.deltabudget.parseMoney
 import app.deltabudget.repo
+import java.time.LocalDate
 import java.time.YearMonth
 
 @Composable
@@ -71,17 +72,24 @@ fun HomeScreen(
         hasAccess = hasListenerAccess(context)
         canNotify = Surfaces.canNotify(context)
     }
-    val month = ledger.txs.filter { settings.monthOf(it.time.date()) == s.month && it.status != Status.IGNORED }
+    val month = ledger.txs.filter { settings.monthOf(it.time.date()) == s.month && it.status != Status.IGNORED && !ledger.isMerged(it) }
     // These stay, also from earlier months, until they are dealt with.
     val review = ledger.txs.filter { it.status == Status.REVIEW }
     val ask = ledger.txs.filter { it.askLink && it.status == Status.COUNTED }
     val owed = ledger.txs.filter { ledger.owed(it) > 0 }
+
+    val categorizer = LocalCategorizing.current.of
+    val unsorted = remember(categorizer) { categorizer.unsorted() }
 
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
         if (s.monthBudget == 0L) item { BudgetSetup(s.month) } else item { Hero(s) }
         if (!hasAccess) item { AccessCard() }
         if (!canNotify && settings.showNotification && s.monthBudget > 0) item {
             NotifyCard { canNotify = Surfaces.canNotify(context) }
+        }
+        val shop = unsorted.firstOrNull()
+        if (shop != null && settings.askedAway != LocalDate.now().toEpochDay()) item("ask") {
+            AskCard(shop) { context.repo.update { it.copy(askedAway = LocalDate.now().toEpochDay()) } }
         }
         items(gaps.size, { "gap${gaps[it].id}" }) { GapCard(gaps[it], onFillGap) }
         if (ask.isNotEmpty()) {

@@ -42,7 +42,7 @@ fun DataRows() {
         scope.launch { toast(context, if (write(context, uri, content)) "Saved" else "Could not save the file") }
     }
     val backUp = rememberLauncherForActivityResult(CreateDocument("application/json")) { save(it, repo.backup().encode()) }
-    val export = rememberLauncherForActivityResult(CreateDocument("text/csv")) { save(it, csv(repo.ledger.value)) }
+    val export = rememberLauncherForActivityResult(CreateDocument("text/csv")) { save(it, csv(repo.ledger.value, repo.settings.value)) }
     val open = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             restoring = read(context, uri)?.let(Backup::decode)
