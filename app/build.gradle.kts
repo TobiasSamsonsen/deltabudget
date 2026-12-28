@@ -16,13 +16,23 @@ android {
         versionCode = 3
         versionName = "1.2"
     }
+    // Set in ~/.gradle/gradle.properties, never in the repository. Without it, the debug key is used.
+    val releaseStore = providers.gradleProperty("deltaBudget.storeFile").orNull
+    if (releaseStore != null) {
+        signingConfigs.create("release") {
+            val secret = providers.gradleProperty("deltaBudget.password").get()
+            storeFile = file(releaseStore)
+            storePassword = secret
+            keyAlias = "deltabudget"
+            keyPassword = secret
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            // Personal, sideloaded app: signed with this machine's debug key.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseStore != null) "release" else "debug")
         }
     }
     buildFeatures { compose = true }

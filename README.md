@@ -22,16 +22,31 @@ behind your budget you are, in a permanent notification and a widget.
 
 ## Install
 
-Needs Android 12 or later.
+Needs Android 12 or later. Download the APK from
+[the latest release](https://github.com/TobiasSamsonsen/deltabudget/releases/latest) and open it on the phone.
+
+Then set a budget and allow notification access. Android blocks that switch at first for apps that are not from
+a store: App info > menu > Allow restricted settings.
+
+## Build
 
     ./gradlew assembleRelease
     adb install app/build/outputs/apk/release/app-release.apk
 
-Then set a budget and allow notification access. If the APK was opened on the phone instead of installed with
-adb, Android blocks that switch at first: App info > menu > Allow restricted settings.
+### Signing key
 
-The release is signed with this computer's debug key (`~/.android/debug.keystore`). Keep it: updates must be
-signed with the same key, or the app has to be uninstalled, which deletes its data.
+Releases are signed with the key that these two lines in `~/.gradle/gradle.properties` point to. Without them
+the debug key is used, and the result cannot update an installed release.
+
+    deltaBudget.storeFile=/path/to/deltabudget-release.jks
+    deltaBudget.password=...
+
+To make the key file again from the password manager entry, save the texts after `KEY=` and `CERT=` in its note
+as `key.b64` and `cert.b64`. Then run this, giving the password of the entry when asked for one:
+
+    base64 -d key.b64 | openssl pkcs8 -inform DER -nocrypt -out key.pem
+    base64 -d cert.b64 | openssl x509 -inform DER -out cert.pem
+    openssl pkcs12 -export -inkey key.pem -in cert.pem -name deltabudget -out deltabudget-release.jks
 
 ## Code
 
