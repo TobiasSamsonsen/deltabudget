@@ -107,6 +107,7 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
     var month by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var showNotes by rememberSaveable { mutableStateOf(false) }
+    var rulesFirst by rememberSaveable { mutableStateOf(false) }
     var openTx by rememberSaveable { mutableStateOf<Long?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var categorising by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -178,7 +179,7 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
                 },
                 actions = {
                     if (tab == Tab.BUDGET && !showNotes) {
-                        IconButton({ showNotes = true }) { Icon(painterResource(R.drawable.ic_notifications), "Recent notifications") }
+                        IconButton({ rulesFirst = false; showNotes = true }) { Icon(painterResource(R.drawable.ic_notifications), "Recent notifications") }
                     }
                     if (tab == Tab.SPENDING && !isDeeper) TextButton({ editing = true }) { Text("Edit") }
                 },
@@ -213,7 +214,7 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
     ) { padding ->
         val modifier = Modifier.padding(padding).consumeWindowInsets(padding)
         CompositionLocalProvider(LocalCategorizing provides categorizing) { when {
-            showNotes -> NotificationsScreen(settings, ledger, modifier)
+            showNotes -> NotificationsScreen(settings, ledger, now, rulesFirst, modifier)
             editing -> CategoriesScreen(settings, settings.monthOf(now.date()), modifier)
             tab == Tab.SPENDING && sorting -> SortScreen(modifier)
             tab == Tab.SPENDING && category != null -> CategoryScreen(
@@ -222,7 +223,7 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
             tab == Tab.SPENDING -> SpendingScreen(
                 settings, ledger, now, shownSpending, { spendingMonth = it.toString() }, { category = it.orEmpty() }, { sorting = true }, modifier,
             )
-            tab == Tab.SETTINGS -> SettingsScreen(settings, snapshot(settings, ledger, now), now, { showNotes = true }, { editing = true }, modifier)
+            tab == Tab.SETTINGS -> SettingsScreen(settings, snapshot(settings, ledger, now), { rulesFirst = true; showNotes = true }, { editing = true }, modifier)
             shownMonth != null -> MonthScreen(
                 settings, snapshot(settings, ledger, now, shownMonth), ledger, { openTx = it.id },
                 onShop = { query = it; month = null }, modifier,

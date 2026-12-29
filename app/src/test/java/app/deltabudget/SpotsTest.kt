@@ -113,6 +113,16 @@ class SpotsTest {
         assertEquals(emptyList<Word>(), Words(note("", "")).toList())
     }
 
+    @Test fun tappingKeywords() {
+        val words = Words(note("Du har en ny forespørsel", "Kari ber om 50 kr"))
+        assertEquals(listOf("forespørsel"), words.tapKeyword(emptyList(), 4))
+        assertEquals(listOf("ny forespørsel"), words.tapKeyword(listOf("forespørsel"), 3))
+        assertEquals(listOf("ny"), words.tapKeyword(listOf("ny forespørsel"), 4))
+        // The title and the text are apart, and what is not in this one stays
+        assertEquals(listOf("faktura", "forespørsel", "Kari"), words.tapKeyword(listOf("forespørsel", "faktura"), 5))
+        assertEquals(emptyList<String>(), words.tapKeyword(listOf("Forespørsel"), 4))
+    }
+
     @Test fun phrases() {
         val words = Words(note("Varekjøp", "Du brukte 349,90 kr hos Kiwi. Saldo: 5 210 kr"))
         assertEquals("Du brukte", words.suggestedPhrase(words.find("Kiwi")!!.toSet()))

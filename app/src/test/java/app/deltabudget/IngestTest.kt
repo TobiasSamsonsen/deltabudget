@@ -56,6 +56,14 @@ class IngestTest {
         assertEquals(Status.COUNTED, post("bank", "12 501 kr trukket fra konto", 2))
     }
 
+    @Test fun anEditedExclusionKeepsItsPlace() {
+        val (a, b, c) = listOf(Rule("a"), Rule("b"), Rule("c", 100))
+        assertEquals(listOf(a, b, c), listOf(a, b).with(c))
+        assertEquals(listOf(a, b), listOf(a, b).with(a))
+        assertEquals(listOf(c, b), listOf(a, b).with(c, a))
+        assertEquals(listOf(b), listOf(a, b).with(b, a))
+    }
+
     @Test fun ruleOnSecondReportExcludesTheFirst() {
         settings = Settings(rules = listOf(Rule("Utleier")))
         assertEquals(Status.COUNTED, post("bank", "9 000 kr trukket fra konto", 0))
@@ -93,6 +101,37 @@ class IngestTest {
         // Exclusions still apply on top
         settings = Settings(rules = listOf(Rule("Jobb")), noteRules = listOf(NoteRule(BULDER, "lønn", true, "Jobb", 800_000)))
         assertEquals(Status.EXCLUDED, post(BULDER, "Lønn", 300))
+    }
+
+    @Test fun askingForMoneyIsNotAPayment() {
+        // Real
+        assertNull(post(VIPPS, "Kari ber om 124,56 kr", 0, title = "Du har en ny forespørsel"))
+        assertNull(post("bank", "Kari requested NOK 50", 1))
+        // Nor for a rule about something else in the text
+        settings = Settings(noteRules = listOf(NoteRule(VIPPS, "Kari", false, "Kari")))
+        assertNull(post(VIPPS, "Kari ber om 124,56 kr", 2, title = "Du har en ny forespørsel"))
+        assertEquals(Status.COUNTED, post(VIPPS, "Du betalte 124,56 kr til Kari", 3))
+        settings = Settings(noteRules = listOf(NoteRule(VIPPS, "ber om", false, "Kari")))
+        assertEquals(Status.COUNTED, post(VIPPS, "Kari ber om 80 kr", 30))
+        // An answered one is
+        settings = Settings()
+        assertEquals(Status.REVIEW, post(VIPPS, "Kari betalte forespørselen din på 70 kr", 60))
+        assertEquals(Status.COUNTED, post(BULDER, "A Request For Coffee", 90, title = "50,00 kr (100,00 kr igjen)"))
+    }
+
+    @Test fun keywordsIgnore() {
+        val ignoring = NoteRule(VIPPS, "", false, "", ignore = true, keywords = listOf("regning", "Trekk"))
+        val rules = listOf(ignoring).with(NoteRule(VIPPS, "betalte", false, "Oda"))
+        assertEquals(ignoring, rules.first())
+        settings = Settings(noteRules = rules)
+        // Anywhere in the text, in any case, and as part of a word
+        assertNull(post(VIPPS, "Du betalte 50 kr", 0, title = "Strømregningen din"))
+        assertNull(post(VIPPS, "Du betalte 50 kr. TREKK", 1))
+        assertEquals(Status.COUNTED, post(VIPPS, "Du betalte 50 kr", 2))
+        assertEquals(Status.COUNTED, post("bank", "Regning: du betalte 70 kr", 3))
+        // Other keywords are another rule
+        assertEquals(3, rules.with(ignoring.copy(keywords = listOf("lån"))).size)
+        assertEquals(2, rules.with(ignoring.copy(keywords = listOf("lån")), ignoring).size)
     }
 
     @Test fun unclearGoesToReview() = assertEquals(Status.REVIEW, post("bank", "Kiwi 249 kr", 0))

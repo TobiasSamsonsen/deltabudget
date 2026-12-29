@@ -131,6 +131,18 @@ fun Words.tap(picked: IntRange?, i: Int): IntRange? = when {
     else -> (minOf(i, picked.first)..maxOf(i, picked.last)).takeIf { text(it) != null } ?: (i..i)
 }
 
+/** [keywords] after a tap on word [i], which adds or removes it. Words next to each other become one keyword. */
+fun Words.tapKeyword(keywords: List<String>, i: Int): List<String> {
+    val (here, others) = keywords.partition { find(it) != null }
+    val picked = here.flatMap { find(it)!! }.toSet()
+    val runs = mutableListOf<IntRange>()
+    for (at in (if (i in picked) picked - i else picked + i).sorted()) {
+        val joined = runs.lastOrNull()?.takeIf { it.last + 1 == at }?.let { it.first..at }?.takeIf { text(it) != null }
+        if (joined != null) runs[runs.lastIndex] = joined else runs += at..at
+    }
+    return (others + runs.mapNotNull(::text)).distinct()
+}
+
 /**
  * A text to recognise similar notifications by: the longest piece that is not one of the values, which
  * differ. Empty if there is nothing telling.

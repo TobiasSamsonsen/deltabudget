@@ -58,8 +58,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.deltabudget.Ledger
 import app.deltabudget.Note
 import app.deltabudget.NoteRule
+import app.deltabudget.Parser
 import app.deltabudget.Preset
 import app.deltabudget.R
+import app.deltabudget.Rule
 import app.deltabudget.Settings
 import app.deltabudget.Spot
 import app.deltabudget.Status
@@ -75,14 +77,15 @@ import app.deltabudget.repo
 import app.deltabudget.suggest
 import app.deltabudget.suggestedPhrase
 import app.deltabudget.tap
+import app.deltabudget.tapKeyword
 import app.deltabudget.with
 
 private enum class NotesTab(val label: String) { RECENT("Recent"), RULES("Rules") }
 
-/** Everything the chosen apps have posted lately, what became of it, and the rules made from it. */
+/** Everything the chosen apps have posted lately and what became of it, and all rules: for reading, ignoring and excluding. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NotificationsScreen(settings: Settings, ledger: Ledger, modifier: Modifier) {
+fun NotificationsScreen(settings: Settings, ledger: Ledger, now: Long, rulesFirst: Boolean, modifier: Modifier) {
     val context = LocalContext.current
     val repo = context.repo
     val notes by repo.notes.collectAsStateWithLifecycle()
@@ -91,8 +94,11 @@ fun NotificationsScreen(settings: Settings, ledger: Ledger, modifier: Modifier) 
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf(-1) }
 
-    var tab by rememberSaveable { mutableStateOf(NotesTab.RECENT) }
+    var tab by rememberSaveable { mutableStateOf(if (rulesFirst) NotesTab.RULES else NotesTab.RECENT) }
     var removing by rememberSaveable { mutableStateOf(-1) }
+    var excluding by rememberSaveable { mutableStateOf(false) }
+    var editingExclusion by rememberSaveable { mutableStateOf(-1) }
+    var removingExclusion by rememberSaveable { mutableStateOf(-1) }
 
     Column(modifier.fillMaxSize()) {
         PrimaryTabRow(tab.ordinal) {
@@ -112,8 +118,8 @@ fun NotificationsScreen(settings: Settings, ledger: Ledger, modifier: Modifier) 
                 item {
                     Heading(
                         "Your rules",
-                        if (settings.noteRules.isEmpty()) "None yet. Tap a notification under Recent, and choose to do the same for similar ones."
-                        else "The first that fits is used.",
+                        "To read or ignore a kind of notification, tap one under Recent. The first rule for its app that fits is used. " +
+                            "Exclusions apply to payments from all apps.",
                     )
                 }
                 items(settings.noteRules.size) {
@@ -132,6 +138,28 @@ fun NotificationsScreen(settings: Settings, ledger: Ledger, modifier: Modifier) 
                             if (notes.any(rule::fits)) editing = it
                             else Toast.makeText(context, "No recent notification fits this rule, so there is none to change it on", Toast.LENGTH_LONG).show()
                         },
+                    )
+                }
+                items(settings.rules.size) {
+                    val rule = settings.rules[it]
+                    ListItem(
+                        overlineContent = { Text("All apps") },
+                        headlineContent = { Text(rule.title(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text("Excluded: recorded, but not counted") },
+                        trailingContent = {
+                            IconButton({ removingExclusion = it }) {
+                                Icon(painterResource(R.drawable.ic_close), "Remove the exclusion ${rule.title()}")
+                            }
+                        },
+                        modifier = Modifier.clickable { editingExclusion = it },
+                    )
+                }
+                item {
+                    ListItem(
+                        headlineContent = { Text("Add an exclusion") },
+                        supportingContent = { Text("Such as rent, by name or exact amount") },
+                        leadingContent = { Icon(painterResource(R.drawable.ic_add), null) },
+                        modifier = Modifier.clickable { excluding = true },
                     )
                 }
                 item { Heading("Presets", "Kinds the app already knows. Your own rules go first.") }
@@ -162,6 +190,14 @@ fun NotificationsScreen(settings: Settings, ledger: Ledger, modifier: Modifier) 
             { repo.update { s -> s.copy(noteRules = s.noteRules - rule) } },
         ) { removing = -1 }
     }
+    settings.rules.getOrNull(removingExclusion)?.let { rule ->
+        ConfirmRemove(
+            "Remove this exclusion?", "New payments with ${rule.title()} will count again. Those already excluded stay as they are.",
+            { repo.update { s -> s.copy(rules = s.rules - rule) } },
+        ) { removingExclusion = -1 }
+    }
+    if (excluding) RuleDialog(Rule(""), now) { excluding = false }
+    settings.rules.getOrNull(editingExclusion)?.let { RuleDialog(it, now, replacing = it) { editingExclusion = -1 } }
     notes.find { it.id == open }?.let { note ->
         NoteSheet(note, recorded(note), settings.noteRules.firstOrNull { it.fits(note) }, notes) { open = null }
     }
@@ -187,6 +223,7 @@ private fun NoteRow(note: Note, tx: Tx?, rules: List<NoteRule>, ledger: Ledger, 
                 Text(
                     when {
                         ignored -> "Ignored by your rule"
+                        tx == null && Parser.isRequest(note) -> "Asks for money · Not recorded"
                         suggestion != null -> "Not recorded · ${suggestion.summary()}"
                         else -> state(tx, ledger)
                     },
@@ -205,7 +242,20 @@ private fun NoteRow(note: Note, tx: Tx?, rules: List<NoteRule>, ledger: Ledger, 
     )
 }
 
-private fun NoteRule.title() = if (text.isBlank()) "Everything with an amount" else "“$text”"
+private fun Rule.title() = listOfNotNull(
+    text.ifBlank { null }?.let { "“$it”" }, amount?.let { "exactly ${money(it, ore = true)}" },
+).joinToString(", ")
+
+private fun NoteRule.title() = when {
+    keywords.isNotEmpty() -> keywords.quoted()
+    text.isBlank() -> "Everything with an amount"
+    else -> "“$text”"
+}
+
+private fun List<String>.quoted() = joinToString(" or ") { "“$it”" }
+
+/** Keywords as written in one field. */
+private fun keywordsIn(text: String) = text.split(',').map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase)
 
 /** Only what sets it apart: that the values are read from the text and counted goes without saying. */
 private fun NoteRule.meaning() = if (ignore) "Ignored" else listOfNotNull(
@@ -235,7 +285,7 @@ private fun state(tx: Tx?, ledger: Ledger): String {
 private enum class Meaning(val label: String) { PAID("I paid"), RECEIVED("I received"), IGNORE("Ignore") }
 
 /** What a tap on a word in the notification chooses. */
-private enum class Pick(val label: String) { AMOUNT("Amount"), NAME("Name"), WORD("Paid or received") }
+private enum class Pick(val label: String) { AMOUNT("Amount"), NAME("Name"), WORD("Paid or received"), KEYWORD("Ignored") }
 
 /**
  * Says what a notification means, by pointing at the values in it. Starts from the [rule] that reads it, what
@@ -266,6 +316,12 @@ fun NoteSheet(note: Note, tx: Tx?, rule: NoteRule?, notes: List<Note>, onlyRule:
     /** Null until the user writes one, so that it follows what is pointed at. */
     var ownPhrase by rememberSaveable { mutableStateOf(start.text) }
 
+    /** Separated by commas. Null until the user chooses some, so that the first tap replaces the suggestion. */
+    var ownKeywords by rememberSaveable {
+        // One text from before there were keywords is not to become several, so a comma in it cuts it short.
+        mutableStateOf(rule?.takeIf { it.ignore }?.run { if (keywords.isEmpty()) keywordsIn(text).maxByOrNull { it.length } else keywords.joinToString(", ") })
+    }
+
     var showMore by rememberSaveable { mutableStateOf(false) }
 
     val ignore = meaning == Meaning.IGNORE
@@ -282,26 +338,31 @@ fun NoteSheet(note: Note, tx: Tx?, rule: NoteRule?, notes: List<Note>, onlyRule:
 
     val amountAt = remember(note, pickedAmount) { pickedAmount?.let { Spot.ofAmount(words, it) } }
     val nameAt = remember(note, pickedName, pickedAmount) { pickedName?.let { Spot.ofName(words, it, pickedAmount) } }
-    val phrase = ownPhrase ?: if (ignore) {
+    val phrase = ownPhrase
+        ?: words.suggestedPhrase(tellingAt + setOfNotNull(pickedAmount) + (pickedName?.toSet().orEmpty().takeIf { nameAt != null }.orEmpty()))
+    val keywordText = ownKeywords ?: remember(note, pickedName) {
         // Not the name if there is anything else, or purchases there would be ignored too.
-        words.suggestedPhrase(pickedName?.toSet().orEmpty()).ifEmpty { suggestedPhrase(note) }
-    } else {
-        words.suggestedPhrase(tellingAt + setOfNotNull(pickedAmount) + (pickedName?.toSet().orEmpty().takeIf { nameAt != null }.orEmpty()))
+        keywordsIn(words.suggestedPhrase(pickedName?.toSet().orEmpty()).ifEmpty { suggestedPhrase(note) }).maxByOrNull { it.length }.orEmpty()
     }
-    val newRule = if (ignore) NoteRule(note.pkg, phrase.trim(), false, "", ignore = true) else NoteRule(
+    val keywords = keywordsIn(keywordText)
+    val keywordsAt = if (always || ownKeywords != null) keywords.flatMap { words.find(it) ?: IntRange.EMPTY }.toSet() else emptySet()
+    val newRule = if (ignore) NoteRule(note.pkg, "", false, "", ignore = true, keywords = keywords) else NoteRule(
         note.pkg, phrase.trim(), incoming, name.trim(), ore.takeIf { amountAt == null }, count,
         amountAt = amountAt, nameAt = nameAt,
         paidWord = if (wordsUsed) paidWord.trim() else "", receivedWord = if (wordsUsed) receivedWord.trim() else "",
     )
     // Another text means another kind of notification, so the rule that read this one stays for the rest.
-    val replaced = rule?.takeIf { onlyRule || it.text.equals(newRule.text, ignoreCase = true) }
+    // One that ignores by keyword would go before the new one, so it cannot stay.
+    val replaced = rule?.takeIf {
+        onlyRule || if (ignore) it.ignore else it.keywords.isNotEmpty() || it.text.equals(newRule.text, ignoreCase = true)
+    }
     val wordsFit = !wordsUsed || tellingWords.isNotEmpty() && newRule.direction(note.text) == incoming
     val valid = meaning != null && (ignore || ore != null && name.isNotBlank()) && (!always || newRule.matches(note) && wordsFit)
 
     val choosing by remember {
         derivedStateOf {
             val canPickWord = always && byWord && (meaning == Meaning.PAID || meaning == Meaning.RECEIVED)
-            if (pick == Pick.WORD && !canPickWord) Pick.AMOUNT else pick
+            if (meaning == Meaning.IGNORE) Pick.KEYWORD else if (pick == Pick.WORD && !canPickWord) Pick.AMOUNT else pick
         }
     }
     fun tapped(i: Int) {
@@ -321,6 +382,10 @@ fun NoteSheet(note: Note, tx: Tx?, rule: NoteRule?, notes: List<Note>, onlyRule:
                 if (meaning == Meaning.RECEIVED) receivedWord = if (receivedWord == word) "" else word
                 else paidWord = if (paidWord == word) "" else word
             }
+            Pick.KEYWORD -> {
+                ownKeywords = words.tapKeyword(keywordsIn(ownKeywords.orEmpty()), i).joinToString(", ")
+                always = true
+            }
         }
     }
 
@@ -333,6 +398,8 @@ fun NoteSheet(note: Note, tx: Tx?, rule: NoteRule?, notes: List<Note>, onlyRule:
     }
     val textProblem = when {
         !always || newRule.matches(note) -> null
+        ignore && keywords.isEmpty() -> "Tap a word above, or write one"
+        ignore -> "At least one has to be in the notification above"
         phrase.isBlank() -> "Write some text, so that other messages are left alone"
         else -> "This has to be in the notification above"
     }
@@ -361,7 +428,7 @@ fun NoteSheet(note: Note, tx: Tx?, rule: NoteRule?, notes: List<Note>, onlyRule:
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (!ignore) {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Pick.entries.filter { it != Pick.WORD || wordsUsed && meaning != null }.forEach {
+                                Pick.entries.filter { it != Pick.KEYWORD && (it != Pick.WORD || wordsUsed && meaning != null) }.forEach {
                                     val (background, foreground) = it.colors()
                                     FilterChip(
                                         choosing == it, { pick = it }, { Text(it.label) },
@@ -369,15 +436,17 @@ fun NoteSheet(note: Note, tx: Tx?, rule: NoteRule?, notes: List<Note>, onlyRule:
                                     )
                                 }
                             }
-                            Hint(
-                                when (choosing) {
-                                    Pick.AMOUNT -> "Tap the number that is the amount"
-                                    Pick.NAME -> "Tap the words that are the name"
-                                    Pick.WORD -> if (incoming) "Tap a word that shows you received money" else "Tap a word that shows you paid"
-                                },
-                            )
                         }
-                        NoteWords(words, setOfNotNull(pickedAmount), pickedName?.toSet().orEmpty(), tellingAt, if (ignore) null else choosing, ::tapped)
+                        Hint(
+                            when (choosing) {
+                                Pick.AMOUNT -> "Tap the number that is the amount"
+                                Pick.NAME -> "Tap the words that are the name"
+                                Pick.WORD -> if (incoming) "Tap a word that shows you received money" else "Tap a word that shows you paid"
+                                Pick.KEYWORD -> "Tap words to ignore every notification with one of them"
+                            },
+                        )
+                        if (ignore) NoteWords(words, emptySet(), emptySet(), emptySet(), keywordsAt, choosing, ::tapped)
+                        else NoteWords(words, setOfNotNull(pickedAmount), pickedName?.toSet().orEmpty(), tellingAt, emptySet(), choosing, ::tapped)
                     }
                 }
                 if (!ignore) {
@@ -417,7 +486,7 @@ fun NoteSheet(note: Note, tx: Tx?, rule: NoteRule?, notes: List<Note>, onlyRule:
                             Text(if (open) "Hide" else "Change", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                         }
                         Hint(
-                            (if (phrase.isBlank()) "Everything from ${note.appName} with an amount" else "From ${note.appName}, with “${phrase.trim()}”") +
+                            (if (ignore) "From ${note.appName}, with ${keywords.quoted().ifEmpty { "no keyword yet" }}" else if (phrase.isBlank()) "Everything from ${note.appName} with an amount" else "From ${note.appName}, with “${phrase.trim()}”") +
                                 if (others.isEmpty()) ". No other recent ones." else ". ${fits.size - 1} other recent ${if (fits.size == 2) "one" else "ones"}:",
                         )
                         others.forEach {
@@ -428,10 +497,15 @@ fun NoteSheet(note: Note, tx: Tx?, rule: NoteRule?, notes: List<Note>, onlyRule:
                         }
                     }
                     if (open) {
-                        OutlinedTextField(
+                        if (ignore) OutlinedTextField(
+                            keywordText, { ownKeywords = it }, Modifier.fillMaxWidth(),
+                            label = { Text("Keywords") },
+                            supportingText = { Text(textProblem ?: "Separate with commas. One is enough, anywhere in the text, also inside a longer word.") },
+                            isError = textProblem != null,
+                        ) else OutlinedTextField(
                             phrase, { ownPhrase = it }, Modifier.fillMaxWidth(),
                             label = { Text("Text they have in common") },
-                            supportingText = { Text(textProblem ?: if (ignore) "Part of the notification above" else "Leave empty for everything with an amount") },
+                            supportingText = { Text(textProblem ?: "Leave empty for everything with an amount") },
                             isError = textProblem != null,
                             singleLine = true,
                         )
@@ -492,6 +566,7 @@ private fun Pick.colors() = MaterialTheme.colorScheme.run {
         Pick.AMOUNT -> primary to onPrimary
         Pick.NAME -> tertiary to onTertiary
         Pick.WORD -> secondary to onSecondary
+        Pick.KEYWORD -> error to onError
     }
 }
 
@@ -514,9 +589,9 @@ private fun preview(rule: NoteRule, note: Note): String = rule.read(note)!!.let 
     "${money(it.amount, ore = true)} · $direction · ${it.payee}"
 }
 
-/** The notification with each word to tap, and the values marked. With no [pick] it is only shown. */
+/** The notification with each word to tap, and the values marked. */
 @Composable
-private fun NoteWords(words: Words, amount: Set<Int>, name: Set<Int>, telling: Set<Int>, pick: Pick?, onTap: (Int) -> Unit) {
+private fun NoteWords(words: Words, amount: Set<Int>, name: Set<Int>, telling: Set<Int>, keywords: Set<Int>, pick: Pick, onTap: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val lines = remember(words) {
         words.indices.fold(mutableListOf(mutableListOf<Int>())) { lines, i ->
@@ -530,13 +605,18 @@ private fun NoteWords(words: Words, amount: Set<Int>, name: Set<Int>, telling: S
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             line.forEach { i ->
                 val (role, background, foreground) = when {
-                    pick == null -> Triple(null, colors.surfaceContainerHigh, colors.onSurface)
                     i in amount -> Pick.AMOUNT.colors().let { (b, f) -> Triple("amount", b, f) }
                     i in name -> Pick.NAME.colors().let { (b, f) -> Triple("name", b, f) }
                     i in telling -> Pick.WORD.colors().let { (b, f) -> Triple("paid or received", b, f) }
+                    i in keywords -> Pick.KEYWORD.colors().let { (b, f) -> Triple("keyword", b, f) }
                     else -> Triple(null, colors.surfaceContainerHighest, colors.onSurface)
                 }
-                val enabled = pick != null && (pick != Pick.AMOUNT || words[i].amount != null)
+                val enabled = when (pick) {
+                    Pick.AMOUNT -> words[i].amount != null
+                    // Numbers differ from one to the next.
+                    Pick.KEYWORD -> words[i].text.first().isLetter()
+                    else -> true
+                }
                 Text(
                     words[i].text,
                     Modifier.clip(MaterialTheme.shapes.small)
@@ -544,7 +624,7 @@ private fun NoteWords(words: Words, amount: Set<Int>, name: Set<Int>, telling: S
                         .semantics { if (role != null) contentDescription = "${words[i].text}, $role" }
                         .background(background)
                         .padding(horizontal = 10.dp, vertical = 12.dp),
-                    color = if (enabled || role != null || pick == null) foreground else colors.onSurfaceVariant,
+                    color = if (enabled || role != null) foreground else colors.onSurfaceVariant,
                     style = if (words[i].inTitle) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
                 )
             }

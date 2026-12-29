@@ -19,8 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -49,8 +46,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.deltabudget.DeltaWidget
 import app.deltabudget.Mode
-import app.deltabudget.R
-import app.deltabudget.Rule
 import app.deltabudget.Settings
 import app.deltabudget.Snapshot
 import app.deltabudget.money
@@ -59,16 +54,15 @@ import app.deltabudget.repo
 import java.time.LocalDate
 import java.time.YearMonth
 
-private enum class Dialog { BUDGET, APPS, RULE, MONTH }
+private enum class Dialog { BUDGET, APPS, MONTH }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(settings: Settings, s: Snapshot, now: Long, onNotes: () -> Unit, onCategories: () -> Unit, modifier: Modifier) {
+fun SettingsScreen(settings: Settings, s: Snapshot, onRules: () -> Unit, onCategories: () -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     val repo = context.repo
     val month = s.month
     var dialog by rememberSaveable { mutableStateOf<Dialog?>(null) }
-    var removing by rememberSaveable { mutableStateOf(-1) }
     var hasAccess by remember { mutableStateOf(hasListenerAccess(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { hasAccess = hasListenerAccess(context) }
     val inset = Modifier.padding(horizontal = 16.dp)
@@ -124,10 +118,15 @@ fun SettingsScreen(settings: Settings, s: Snapshot, now: Long, onNotes: () -> Un
         ) { openListenerSettings(context) }
         val names = remember(settings.sources) { settings.sources.mapNotNull { appLabel(context, it) }.sorted() }
         LinkRow("Apps to read", names.joinToString().ifEmpty { "None installed" }) { dialog = Dialog.APPS }
-        val rules = settings.noteRules.size
+        val rules = settings.noteRules.size + settings.rules.size
         LinkRow(
-            "Notifications and rules",
-            if (rules == 0) "See what was read, and correct it" else "$rules ${if (rules == 1) "rule" else "rules"} of your own", onClick = onNotes,
+            "Rules",
+            "How notifications are read, and what to ignore or exclude" + when (rules) {
+                0 -> ""
+                1 -> ". 1 of your own."
+                else -> ". $rules of your own."
+            },
+            onClick = onRules,
         )
 
         Section("Spending")
@@ -140,19 +139,6 @@ fun SettingsScreen(settings: Settings, s: Snapshot, now: Long, onNotes: () -> Un
         SwitchItem("Count other income", "Salary and transfers. Refunds always count.", settings.countOtherIncome) { on ->
             repo.update { it.copy(countOtherIncome = on) }
         }
-
-        Section("Always excluded")
-        settings.rules.forEach { rule ->
-            ListItem(
-                headlineContent = { Text(rule.title()) },
-                trailingContent = {
-                    IconButton({ removing = settings.rules.indexOf(rule) }) {
-                        Icon(painterResource(R.drawable.ic_close), "Remove ${rule.title()}")
-                    }
-                },
-            )
-        }
-        LinkRow("Add an exclusion", "Such as rent, by name or exact amount") { dialog = Dialog.RULE }
 
         Section("Delta bar")
         SwitchItem("Show as a notification", "Silent, and always there", settings.showNotification) { on ->
@@ -174,22 +160,13 @@ fun SettingsScreen(settings: Settings, s: Snapshot, now: Long, onNotes: () -> Un
         DataRows()
     }
 
-    settings.rules.getOrNull(removing)?.let { rule ->
-        ConfirmRemove(
-            "Remove this exclusion?", "New payments with ${rule.title()} will count again. Those already excluded stay as they are.",
-            { repo.update { it.copy(rules = it.rules - rule) } },
-        ) { removing = -1 }
-    }
     when (dialog) {
         Dialog.BUDGET -> BudgetDialog(settings, month) { dialog = null }
         Dialog.APPS -> AppsDialog(settings) { dialog = null }
-        Dialog.RULE -> RuleDialog("", now) { dialog = null }
         Dialog.MONTH -> MonthDialog(settings) { dialog = null }
         null -> Unit
     }
 }
-
-private fun Rule.title() = listOfNotNull(text.ifBlank { null }, amount?.let { "exactly ${money(it, ore = true)}" }).joinToString(", ")
 
 @Composable
 private fun Section(title: String) = Text(

@@ -19,11 +19,14 @@ behind your budget you are, in a permanent notification and a widget.
 - What is left of a month, or overspent, carries over to the next. Months can start on payday.
 - The balance in Bulder's messages is used to find payments there was no notification about.
 - Search, totals per shop, backup to a file and export to a spreadsheet.
-- Exclude single payments, or always exclude by name or exact amount (rent).
+- Exclude single payments, or always exclude by name or exact amount (rent). All rules, for reading, ignoring and
+  excluding, are in one list.
 - A payment reported by both the bank and Vipps within 10 minutes is counted once.
 - Works with any app that posts payments: tap the amount and the name in a notification, and choose words that
   tell paid from received. New ones like it are then read the same way. Bulder, Vipps and Google Wallet have
   presets.
+- Someone asking for money is not a payment, and is not recorded. To ignore other kinds, tap a notification,
+  choose Ignore and tap the keywords.
 - Suggests how to read notifications of a kind it has not seen, also by comparing them with others from the same
   app. Clear ones are put under "Needs a look" with everything filled in, to confirm or correct. Rules can be
   edited later.

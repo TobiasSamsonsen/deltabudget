@@ -132,7 +132,7 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onClose
             }
         }
     }
-    if (addingRule) RuleDialog(tx.payee, now) { addingRule = false }
+    if (addingRule) RuleDialog(Rule(tx.payee), now) { addingRule = false }
     if (choosing) {
         if (tx.incoming) ChoosePurchase(tx, ledger) { choosing = false } else ChoosePaybacks(tx, ledger) { choosing = false }
     }
@@ -337,12 +337,12 @@ fun SwitchRow(title: String, text: String?, checked: Boolean, modifier: Modifier
     Switch(checked, null)
 }
 
-/** Adds an exclusion, which also applies to what is already recorded this month. */
+/** Adds an exclusion starting from [initial], or changes the one it is [replacing]. Also applies to what is already recorded this month. */
 @Composable
-fun RuleDialog(initial: String, now: Long, onClose: () -> Unit) {
+fun RuleDialog(initial: Rule, now: Long, replacing: Rule? = null, onClose: () -> Unit) {
     val repo = LocalContext.current.repo
-    var text by rememberSaveable { mutableStateOf(initial) }
-    var amount by rememberSaveable { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf(initial.text) }
+    var amount by rememberSaveable { mutableStateOf(initial.amount?.let { money(it, ore = true).removeSuffix("\u00A0kr") }.orEmpty()) }
     val parsed = parseMoney(amount)
     val valid = if (amount.isBlank()) text.isNotBlank() else parsed != null
     AlertDialog(
@@ -350,16 +350,19 @@ fun RuleDialog(initial: String, now: Long, onClose: () -> Unit) {
         title = { Text("Always exclude") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Payments that match are recorded but not counted. This includes the ones so far this month.")
+                Text(
+                    "Payments that match are recorded but not counted, whichever app they are from. This includes the ones so far this month." +
+                        if (replacing != null) " Those already excluded stay as they are." else "",
+                )
                 OutlinedTextField(text, { text = it }, label = { Text("Name or text") }, singleLine = true)
                 MoneyField(amount, { amount = it }, "Exact amount (optional)", isError = amount.isNotBlank() && parsed == null)
             }
         },
         confirmButton = {
             TextButton({
-                repo.addRule(Rule(text.trim(), parsed), repo.settings.value.run { firstDay(monthOf(now.date())) }.startMillis())
+                repo.addRule(Rule(text.trim(), parsed), repo.settings.value.run { firstDay(monthOf(now.date())) }.startMillis(), replacing)
                 onClose()
-            }, enabled = valid) { Text("Exclude") }
+            }, enabled = valid) { Text(if (replacing != null) "Save" else "Exclude") }
         },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )

@@ -59,7 +59,10 @@ data class Tx(
     val parts: List<Part> = emptyList(),
 )
 
-/** Excludes payments whose text contains [text], and, if [amount] is set, that are exactly that large. */
+/**
+ * Excludes payments whose text contains [text], and, if [amount] is set, that are exactly that large. Unlike a
+ * [NoteRule] it is about the payment, so it applies to all apps, however the notification was read.
+ */
 @Serializable
 data class Rule(val text: String, val amount: Long? = null) {
     fun matches(tx: Tx): Boolean {
@@ -68,6 +71,10 @@ data class Rule(val text: String, val amount: Long? = null) {
         return text.isBlank() || "${tx.payee}\n${tx.text}".contains(text.trim(), ignoreCase = true)
     }
 }
+
+/** Adds [rule], in the place of the one it is [replacing], if any. */
+fun List<Rule>.with(rule: Rule, replacing: Rule? = null): List<Rule> =
+    (if (replacing in this) map { if (it == replacing) rule else it } else this + rule).distinct()
 
 /**
  * What the user has said notifications from [source] containing [text] mean. With [amountAt], [text] can be
@@ -92,9 +99,14 @@ data class NoteRule(
     /** Words that tell which way the money went. With only one of them, its absence means the opposite. */
     val paidWord: String = "",
     val receivedWord: String = "",
+    /** With [ignore]: any of these, anywhere in the notification, is enough. [text] is then not used. */
+    val keywords: List<String> = emptyList(),
 ) {
     fun matches(note: Note) = note.pkg == source && when {
-        text.isNotBlank() -> note.text.contains(text.trim(), ignoreCase = true)
+        keywords.isNotEmpty() -> keywords.any { it.isNotBlank() && note.text.contains(it.trim(), ignoreCase = true) }
+        // Someone asking for money is no payment, unless the rule is about just that.
+        text.isNotBlank() -> note.text.contains(text.trim(), ignoreCase = true) &&
+            (ignore || Parser.isNotPayment(text) || !Parser.isRequest(note))
         // Nothing the user wrote says that these are payments, so requests and ads are left to the parser.
         else -> !ignore && amountAt != null && !Parser.isNotPayment(note.text)
     }
@@ -131,16 +143,17 @@ data class NoteRule(
 }
 
 /**
- * Adds [rule], in place of one for the same text. Rules for a whole app come last, and there can be several,
- * for the different forms its messages have. An edited rule keeps the place of the one it is [replacing].
+ * Adds [rule], in place of one for the same text. Those that ignore by keyword come first, so that no other rule
+ * gets ahead of them. Rules for a whole app come last, and there can be several, for the different forms its
+ * messages have. An edited rule keeps the place of the one it is [replacing].
  */
 fun List<NoteRule>.with(rule: NoteRule, replacing: NoteRule? = null): List<NoteRule> {
     val others = filterNot {
         it != replacing && it.source == rule.source && it.text.equals(rule.text, ignoreCase = true) &&
-            (rule.text.isNotBlank() || it.amountAt == rule.amountAt && it.nameAt == rule.nameAt)
+            it.keywords == rule.keywords && (rule.text.isNotBlank() || it.amountAt == rule.amountAt && it.nameAt == rule.nameAt)
     }
     val all = if (replacing in others) others.map { if (it == replacing) rule else it } else listOf(rule) + others
-    return all.sortedBy { it.text.isBlank() }
+    return all.sortedBy { if (it.keywords.isNotEmpty()) 0 else if (it.text.isNotBlank()) 1 else 2 }
 }
 
 enum class Mode { DAILY, CONTINUOUS }

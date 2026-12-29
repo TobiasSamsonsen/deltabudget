@@ -66,6 +66,14 @@ object Parser {
         "ikke gjennomført", "mislyk", "mislykke", "failed", "rabatt", "discount", "tilbud", "kampanje", "\\bvinn",
         "påminnelse", "reminder", "venter på", "ikke dekning", "ikke nok", "insufficient",
     )
+
+    /** Someone asks for money. Narrow, since "Kari betalte forespørselen din" is a payment. */
+    private val request = phrases(
+        "\\b(ber|bedt) ((deg|dere) )?om (å (betale|vippse) )?((kr|nok)\\.?$WS*)?\\d",
+        "\\b(ny|en) (betalings)?forespørsel", "\\bforespørsel fra",
+        "\\b(new|a) (payment |money )?request", "(?<!your )\\brequest (for|from)\\b",
+        "(?<!the )\\brequest(s|ed|ing) ((kr|nok)\\.?$WS*)?\\d",
+    )
     private val refund = phrases("refu", "tilbakebetal", "kreditert", "\\breturn")
     private val incoming = phrases(
         "(sendte|sendt|vippset|vippsa|betalte|betalt|overførte|overført) (til )?deg", "til deg", "mottatt", "mottok",
@@ -91,6 +99,9 @@ object Parser {
     }
 
     fun isNotPayment(text: String) = notPayment.containsMatchIn(text)
+
+    /** Whether someone asks for money. What the bank posts in its fixed form has already been paid, whatever the shop is called. */
+    fun isRequest(note: Note) = request.containsMatchIn(note.text) && balance(note.text) == null
 
     fun isRefund(text: String) = refund.containsMatchIn(text)
 
@@ -213,6 +224,8 @@ fun ingest(note: Note, settings: Settings, known: List<Tx>, recent: List<Note> =
     // The first that can make something of it. One without an amount to read leaves it to the next.
     val rule = settings.noteRules.firstOrNull { it.fits(note) }
     if (rule?.ignore == true) return null
+    // The payment itself, if there is one, gets a notification of its own.
+    if (rule == null && Parser.isRequest(note)) return null
     if (rule == null && Preset.of(note)?.name in settings.presetsOff) return null
     val byRule = rule?.read(note)
     val read = byRule ?: Parser.parse(note)?.let { directed(it, note, known) }

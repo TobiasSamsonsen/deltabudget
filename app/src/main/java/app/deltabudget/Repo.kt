@@ -207,11 +207,11 @@ class Repo(private val context: Context) {
     }
 
     /** Also excludes what the rule matches among the payments already recorded since [since]. */
-    fun addRule(rule: Rule, since: Long) {
+    fun addRule(rule: Rule, since: Long, replacing: Rule? = null) {
         txs.filter { it.status == Status.COUNTED && it.time >= since && rule.matches(it) }
             .forEach { db.setStatus(it.id, Status.EXCLUDED) }
         _ledger.value = Ledger(db.all())
-        update { it.copy(rules = (it.rules + rule).distinct()) }
+        update { it.copy(rules = it.rules.with(rule, replacing)) }
     }
 
     private fun reload() {

@@ -200,6 +200,6 @@ fun draft(note: Note, tx: Tx?, rule: NoteRule?, recent: List<Note>): Draft {
         byWord = if (read != null) ruleHasWords else s.bothWays,
         paidWord = if (ruleHasWords) rule.paidWord else s.paidWord,
         receivedWord = if (ruleHasWords) rule.receivedWord else s.receivedWord,
-        text = rule?.text,
+        text = rule?.text?.takeIf { rule.keywords.isEmpty() },
     )
 }
