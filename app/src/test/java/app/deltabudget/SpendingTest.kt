@@ -9,6 +9,13 @@ import java.time.YearMonth
 import java.time.ZoneId
 
 class SpendingTest {
+    @Test fun limitsThatAreNearlyUsedUp() {
+        val month = java.time.YearMonth.of(2026, 12)
+        val cs = listOf("a", "b", "c", "d").map { Category(it, it, "").let { c -> if (it == "d") c else c.withLimit(month, 1000) } }
+        val spent = Breakdown(listOf("a" to 899L, "b" to 900L, "c" to 1500L, "d" to 9000L).map { (id, t) -> CategoryTotal(id, t, emptyList()) }, emptyList())
+        assertEquals(listOf("c" to 1500L, "b" to 900L), nearLimits(Settings(categories = cs), spent, month).map { (c, t) -> c.id to t })
+    }
+
     private val nov = YearMonth.of(2026, 11)
     private val base = Settings(budgets = mapOf("2026-08" to 3_000_000L), startDay = LocalDate.of(2026, 8, 1).toEpochDay(), carryOver = false)
 

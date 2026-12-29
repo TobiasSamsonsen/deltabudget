@@ -11,35 +11,38 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.unit.dp
+import app.deltabudget.BAR_DAYS
 import app.deltabudget.Ledger
-import app.deltabudget.R
 import app.deltabudget.Settings
 import app.deltabudget.Snapshot
 import app.deltabudget.Status
 import app.deltabudget.Tx
+import app.deltabudget.deltas
 import app.deltabudget.mentions
 import app.deltabudget.money
 import app.deltabudget.shopTotals
 import app.deltabudget.snapshot
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlin.math.abs
 
 @Composable
 fun HistoryScreen(
@@ -55,6 +58,9 @@ fun HistoryScreen(
     val current = settings.monthOf(now.date())
     val first = settings.monthOf(LocalDate.ofEpochDay(settings.startDay)).coerceAtMost(current)
     val months = generateSequence(current) { it.minusMonths(1) }.takeWhile { it >= first }.toList()
+    val results = remember(settings, ledger, now) { months.map { snapshot(settings, ledger, now, it) } }
+    // One scale for all, so that months can be compared. A few kroner do not fill it.
+    val scale = results.maxOf { maxOf(abs(it.result), it.perDay * BAR_DAYS) }
     val words = query.trim()
     val found = remember(words, ledger) {
         ledger.txs.filter { it.status != Status.IGNORED && it.mentions(words) }
@@ -66,10 +72,15 @@ fun HistoryScreen(
         if (words.isEmpty()) {
             items(months.size, { months[it].toString() }) {
                 val month = months[it]
-                Card({ onMonth(month) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    MonthSummary(
-                        settings.title(month), snapshot(settings, ledger, now, month), month == current, Modifier.padding(16.dp),
-                    )
+                Card(
+                    { onMonth(month) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    // The usual colour is that of the empty part of the bar.
+                    colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer),
+                ) {
+                    val s = results[it]
+                    MonthSummary(settings.title(month), s, month == current, Modifier.padding(16.dp)) {
+                        DeltaBar(if (scale == 0L) 0f else s.result.toFloat() / scale)
+                    }
                 }
             }
         } else {
@@ -83,7 +94,7 @@ fun HistoryScreen(
 }
 
 @Composable
-private fun MonthSummary(title: String?, s: Snapshot, current: Boolean, modifier: Modifier) =
+private fun MonthSummary(title: String?, s: Snapshot, current: Boolean, modifier: Modifier, chart: @Composable () -> Unit) =
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(title ?: "Result", style = MaterialTheme.typography.titleMedium)
@@ -91,11 +102,7 @@ private fun MonthSummary(title: String?, s: Snapshot, current: Boolean, modifier
         }
         // A finished month is measured against what it released, which is less than the budget in the first one.
         val total = if (current) s.monthBudget else s.allowance
-        LinearProgressIndicator(
-            progress = { if (total == 0L) 0f else (s.spent.toFloat() / total).coerceIn(0f, 1f) },
-            modifier = Modifier.fillMaxWidth(),
-            color = colorResource(if (s.result < 0) R.color.negative else R.color.positive),
-        )
+        chart()
         Text(
             "${money(s.spent)} of ${money(total)}" + (if (current) " so far" else "") +
                 if (s.carried != 0L) " · ${money(s.carried, sign = true)} carried in" else "",
@@ -110,14 +117,23 @@ fun MonthScreen(
     settings: Settings,
     s: Snapshot,
     ledger: Ledger,
+    now: Long,
     onOpen: (Tx) -> Unit,
     onShop: (String) -> Unit,
     modifier: Modifier,
 ) {
     val list = ledger.txs.filter { settings.monthOf(it.time.date()) == s.month && it.status != Status.IGNORED && !ledger.isMerged(it) }
+    val days = remember(settings, ledger, now, s.month) { deltas(settings, ledger, now, s.month) }
+    var picked by rememberSaveable(s.month.toString()) { mutableStateOf<Long?>(null) }
+    val day = days.find { it.day.toEpochDay() == picked }
+    val shown = if (day == null) list else list.filter { ledger.time(it).date() == day.day }
     var byShop by rememberSaveable { mutableStateOf(false) }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item { MonthSummary(null, s, s.month == settings.monthOf(LocalDate.now()), Modifier.padding(16.dp)) }
+        item {
+            MonthSummary(null, s, s.month == settings.monthOf(now.date()), Modifier.padding(16.dp)) {
+                DeltaGraph(days, settings.firstDay(s.month.plusMonths(1)), settings.monthGraph, settings.markDays, day) { picked = it?.day?.toEpochDay() }
+            }
+        }
         if (list.isEmpty()) {
             item { Heading("No payments", "Nothing was recorded this month.") }
             return@LazyColumn
@@ -129,13 +145,22 @@ fun MonthScreen(
                 }
             }
         }
+        if (day != null) item {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(
+                    if (shown.isEmpty()) "No payments: ${day.day.inSentence()}" else "Only ${day.day.inSentence()}",
+                    Modifier.weight(1f), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton({ picked = null }) { Text("Show all") }
+            }
+        }
         if (!byShop) {
-            payments(list, ledger, onOpen)
+            payments(shown, ledger, onOpen)
         } else {
-            val shops = shopTotals(list, ledger)
+            val shops = shopTotals(shown, ledger)
             items(shops.size, { "shop${shops[it].name}" }) { ShopRow(shops[it].name, shops[it].count, shops[it].total, onShop) }
             // Money that is not for a purchase, so that the list adds up to the month.
-            val other = list.filter { it.incoming && ledger.effect(it) != 0L }
+            val other = shown.filter { it.incoming && ledger.effect(it) != 0L }
             if (other.isNotEmpty()) item { ShopRow("Money received", other.size, other.sumOf { ledger.effect(it) }, null) }
         }
     }

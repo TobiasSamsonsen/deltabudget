@@ -29,9 +29,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
+/** Opens the dialog for where to save a backup. */
+@Composable
+fun rememberBackUp(): () -> Unit {
+    val context = LocalContext.current
+    val repo = context.repo
+    val scope = rememberCoroutineScope()
+    val launcher = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            val time = System.currentTimeMillis()
+            val saved = write(context, uri, repo.backup().encode())
+            if (saved) repo.update { it.copy(lastBackup = time) }
+            toast(context, if (saved) "Saved" else "Could not save the file")
+        }
+    }
+    return { launcher.launch("delta-budget-${LocalDate.now()}.json") }
+}
+
 /** Backup, restore and export, each to a file the user picks. */
 @Composable
-fun DataRows() {
+fun DataRows(lastBackup: Long) {
     val context = LocalContext.current
     val repo = context.repo
     val scope = rememberCoroutineScope()
@@ -41,7 +58,7 @@ fun DataRows() {
         if (uri == null) return
         scope.launch { toast(context, if (write(context, uri, content)) "Saved" else "Could not save the file") }
     }
-    val backUp = rememberLauncherForActivityResult(CreateDocument("application/json")) { save(it, repo.backup().encode()) }
+    val backUp = rememberBackUp()
     val export = rememberLauncherForActivityResult(CreateDocument("text/csv")) { save(it, csv(repo.ledger.value, repo.settings.value)) }
     val open = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -50,9 +67,8 @@ fun DataRows() {
         }
     }
 
-    Row("Back up", "Save everything to a file. It holds all your payments, so keep it somewhere private.") {
-        backUp.launch("delta-budget-${LocalDate.now()}.json")
-    }
+    val last = if (lastBackup == 0L) "Never done." else "Last done ${lastBackup.date().inSentence()}."
+    Row("Back up", "$last Saves everything to a file. It holds all your payments, so keep it somewhere private.", backUp)
     Row("Restore", "Replace everything with a backup") { open.launch(arrayOf("*/*")) }
     Row("Export to a spreadsheet", "All payments as a CSV file") { export.launch("delta-budget-${LocalDate.now()}.csv") }
 

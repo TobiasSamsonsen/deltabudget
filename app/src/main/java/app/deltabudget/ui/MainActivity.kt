@@ -115,6 +115,7 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var sorting by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
+    var choosingGraph by rememberSaveable { mutableStateOf(false) }
     var fillGap by rememberSaveable { mutableStateOf<Long?>(null) }
     LaunchedEffect(asked) {
         if (asked != null) {
@@ -181,6 +182,7 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
                     if (tab == Tab.BUDGET && !showNotes) {
                         IconButton({ rulesFirst = false; showNotes = true }) { Icon(painterResource(R.drawable.ic_notifications), "Recent notifications") }
                     }
+                    if (shownMonth != null && !showNotes && !editing) TextButton({ choosingGraph = true }) { Text("Graph") }
                     if (tab == Tab.SPENDING && !isDeeper) TextButton({ editing = true }) { Text("Edit") }
                 },
             )
@@ -225,13 +227,13 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
             )
             tab == Tab.SETTINGS -> SettingsScreen(settings, snapshot(settings, ledger, now), { rulesFirst = true; showNotes = true }, { editing = true }, modifier)
             shownMonth != null -> MonthScreen(
-                settings, snapshot(settings, ledger, now, shownMonth), ledger, { openTx = it.id },
+                settings, snapshot(settings, ledger, now, shownMonth), ledger, now, { openTx = it.id },
                 onShop = { query = it; month = null }, modifier,
             )
             tab == Tab.HISTORY -> HistoryScreen(
                 settings, ledger, now, query, { query = it }, { month = it.toString() }, { openTx = it.id }, modifier,
             )
-            else -> HomeScreen(settings, snapshot(settings, ledger, now), ledger, gaps, { openTx = it.id }, { fillGap = it.id }, modifier)
+            else -> HomeScreen(settings, snapshot(settings, ledger, now), ledger, gaps, { openTx = it.id }, { fillGap = it.id }, { spendingMonth = null; category = it; tab = Tab.SPENDING }, modifier)
         } }
     }
 
@@ -240,6 +242,7 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
         ledger.txs.find { it.id == openTx }?.let { TxSheet(it, ledger, now, { tx -> openTx = null; categorising = tx.id }) { openTx = null } }
         ledger.txs.find { it.id == categorising }?.let { CategorySheet(it, categorizing.of) { categorising = null } }
         gaps.find { it.id == fillGap }?.let { AddDialog(now, it) { fillGap = null } }
+        if (choosingGraph) GraphDialog(settings) { choosingGraph = false }
         if (adding) AddDialog(now) { adding = false }
     }
 }

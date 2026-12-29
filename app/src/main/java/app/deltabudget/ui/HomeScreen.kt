@@ -12,6 +12,7 @@ import android.provider.Settings.EXTRA_APP_PACKAGE
 import android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,13 +34,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import app.deltabudget.Category
 import app.deltabudget.Gap
 import app.deltabudget.Ledger
 import app.deltabudget.Mode
@@ -49,7 +53,10 @@ import app.deltabudget.Snapshot
 import app.deltabudget.Status
 import app.deltabudget.Surfaces
 import app.deltabudget.Tx
+import app.deltabudget.backupDue
+import app.deltabudget.breakdown
 import app.deltabudget.money
+import app.deltabudget.nearLimits
 import app.deltabudget.parseMoney
 import app.deltabudget.repo
 import java.time.LocalDate
@@ -63,6 +70,7 @@ fun HomeScreen(
     gaps: List<Gap>,
     onOpen: (Tx) -> Unit,
     onFillGap: (Gap) -> Unit,
+    onCategory: (String) -> Unit,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -80,6 +88,8 @@ fun HomeScreen(
 
     val categorizer = LocalCategorizing.current.of
     val unsorted = remember(categorizer) { categorizer.unsorted() }
+    val near = remember(categorizer, s.month) { nearLimits(settings, breakdown(ledger, categorizer, settings.window(s.month)), s.month) }
+    val backupDue = remember(settings, ledger) { settings.backupDue(ledger, System.currentTimeMillis()) }
 
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
         if (s.monthBudget == 0L) item { BudgetSetup(s.month) } else item { Hero(s) }
@@ -87,10 +97,12 @@ fun HomeScreen(
         if (!canNotify && settings.showNotification && s.monthBudget > 0) item {
             NotifyCard { canNotify = Surfaces.canNotify(context) }
         }
+        if (near.isNotEmpty()) item("limits") { LimitsCard(near, s.month, onCategory) }
         val shop = unsorted.firstOrNull()
         if (shop != null && settings.askedAway != LocalDate.now().toEpochDay()) item("ask") {
             AskCard(shop) { context.repo.update { it.copy(askedAway = LocalDate.now().toEpochDay()) } }
         }
+        if (backupDue) item("backup") { BackupCard(settings.lastBackup) }
         items(gaps.size, { "gap${gaps[it].id}" }) { GapCard(gaps[it], onFillGap) }
         if (ask.isNotEmpty()) {
             item { Heading("What was this for?", "Tap to choose the purchase, so that it shows what you really paid.") }
@@ -144,6 +156,46 @@ private fun Hero(s: Snapshot) = Card(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** The limits that are nearly used up, or more than that. */
+@Composable
+private fun LimitsCard(near: List<Pair<Category, Long>>, month: YearMonth, onCategory: (String) -> Unit) = Card(
+    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer),
+) {
+    near.forEach { (category, total) ->
+        val limit = category.limitFor(month)!!
+        Row(
+            Modifier.fillMaxWidth().clickable { onCategory(category.id) }.padding(horizontal = 16.dp, vertical = 12.dp),
+            Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
+        ) {
+            Text(category.emoji, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge)
+            Column {
+                Text(category.name, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    limitText(total, limit), style = MaterialTheme.typography.bodyMedium,
+                    color = if (total > limit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupCard(last: Long) {
+    val repo = LocalContext.current.repo
+    val backUp = rememberBackUp()
+    SetupCard(
+        "Back up your payments",
+        (if (last == 0L) "You have not done it yet." else "It was last done ${last.date().inSentence()}.") +
+            " They are only on this phone, and are lost if it is.",
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(backUp) { Text("Back up") }
+            TextButton({ repo.update { it.copy(backupAskedAway = LocalDate.now().toEpochDay()) } }) { Text("Not now") }
+        }
     }
 }
 

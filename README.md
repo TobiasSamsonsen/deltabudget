@@ -18,6 +18,8 @@ behind your budget you are, in a permanent notification and a widget.
   stays. This also works from the notification, without opening the app.
 - What is left of a month, or overspent, carries over to the next. Months can start on payday.
 - The balance in Bulder's messages is used to find payments there was no notification about.
+- Add payments by hand, also for earlier days, and correct them later. Removing a payment can be undone.
+- The Budget page tells when a category is close to its limit, and when it is time for a backup.
 - Search, totals per shop, backup to a file and export to a spreadsheet.
 - Exclude single payments, or always exclude by name or exact amount (rent). All rules, for reading, ignoring and
   excluding, are in one list.
@@ -32,7 +34,9 @@ behind your budget you are, in a permanent notification and a widget.
   edited later.
 - Recent notifications from the chosen apps are kept for 45 days, and are not part of backups.
 - Notifications that mention money but are unclear are listed under "Needs a look" instead of guessed at.
-- Every month is kept, with the budget it had.
+- Every month is kept, with the budget it had: how it ended compared with the others, and a graph of how far ahead
+  or behind you were each day. Choose between six kinds of graph, and tap a day to
+  see what was paid.
 - The app has no internet permission and is left out of cloud backups.
 
 ## Install

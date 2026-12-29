@@ -68,6 +68,28 @@ class BudgetTest {
         assertNull(snapshot(base, Ledger(emptyList()), at(2)).recovery)
     }
 
+    @Test fun deltaPerDay() {
+        val txs = listOf(tx(50_000, at(1, 12)), tx(300_000, at(3, 12)), tx(20_000, at(3, 13), incoming = true))
+        fun of(s: Settings, now: Long) = deltas(s, Ledger(txs), now, nov).also {
+            assertEquals(snapshot(s, Ledger(txs), now, nov).result, it.last().delta)
+        }
+        assertEquals(listOf(50_000L, 150_000L, -30_000L), of(base, at(3, 18)).map { it.delta })
+        assertEquals(listOf(50_000L, 0L, 280_000L), of(base, at(3, 18)).map { it.spent })
+        val continuous = base.copy(mode = Mode.CONTINUOUS)
+        assertEquals(listOf(50_000L, 150_000L, -55_000L), of(continuous, at(3, 18)).map { it.delta })
+        listOf(base, continuous).forEach { assertEquals(30, of(it, at(5, month = 12)).size) }
+        // Starts when the app does, and has nothing before that
+        val late = base.copy(startDay = LocalDate.of(2026, 11, 3).toEpochDay())
+        assertEquals(listOf(LocalDate.of(2026, 11, 3)), of(late, at(3, 18)).map { it.day })
+        assertEquals(emptyList<DayDelta>(), deltas(late, Ledger(txs), at(2), nov))
+    }
+
+    @Test fun roundTicks() {
+        assertEquals(listOf(-100_000L, 0L, 100_000L, 200_000L), ticks(listOf(-30_000, 150_000)))
+        assertEquals(listOf(-150_000L, -100_000L, -50_000L, 0L), ticks(listOf(-110_000, -240)))
+        assertEquals(listOf(0L, 100L), ticks(emptyList()))
+    }
+
     @Test fun formatting() {
         assertEquals("+1\u00A0235\u00A0kr", money(123_450, sign = true).also { assertNotNull(it) })
         assertEquals("\u2212249,50\u00A0kr", money(-24_950, ore = true))

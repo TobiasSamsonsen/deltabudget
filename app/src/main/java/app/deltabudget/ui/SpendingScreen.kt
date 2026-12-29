@@ -141,7 +141,7 @@ fun SpendingScreen(
     }
 }
 
-private fun limitText(total: Long, limit: Long) =
+fun limitText(total: Long, limit: Long) =
     if (total > limit) "${money(total - limit)} over the limit of ${money(limit)}" else "${money(limit - total)} left of ${money(limit)}"
 
 @Composable
@@ -185,7 +185,7 @@ fun CategoryScreen(settings: Settings, ledger: Ledger, now: Long, month: YearMon
                 if (limit != null) {
                     val isOver = total.total > limit
                     val color = if (isOver) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                    LinearProgressIndicator({ (total.total.toFloat() / limit).coerceIn(0f, 1f) }, Modifier.fillMaxWidth(), color)
+                    LinearProgressIndicator({ (total.total.toFloat() / limit).coerceIn(0f, 1f) }, Modifier.fillMaxWidth(), color, drawStopIndicator = {})
                     Text(limitText(total.total, limit), color = if (isOver) color else MaterialTheme.colorScheme.onSurface)
                 }
                 m.compare(id, total.total)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }

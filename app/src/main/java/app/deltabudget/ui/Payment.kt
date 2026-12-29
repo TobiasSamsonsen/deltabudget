@@ -14,6 +14,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -24,12 +26,14 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -45,7 +49,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.deltabudget.DAY_MS
 import app.deltabudget.Gap
+import app.deltabudget.MANUAL
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.deltabudget.Ledger
 import app.deltabudget.Rule
@@ -60,6 +66,8 @@ import app.deltabudget.paybacksFor
 import app.deltabudget.repo
 import app.deltabudget.startMillis
 import app.deltabudget.withValidParts
+import java.time.LocalDate
+import java.time.ZoneId
 
 /** One payment: what the notification said, and whether it counts. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -69,6 +77,7 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onClose
     var addingRule by rememberSaveable { mutableStateOf(false) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     var reading by rememberSaveable { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
     val notes by repo.notes.collectAsStateWithLifecycle()
     val note = notes.find { it.repeats(tx.key, tx.time, tx.text) }
     if (reading && note != null) {
@@ -125,13 +134,15 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onClose
                 if (tx.incoming && tx.status == Status.COUNTED) PaysBack(tx, ledger) { choosing = true }
                 if (Ledger.isPurchase(tx)) Sharing(tx, ledger) { choosing = true }
             }
+            if (tx.source == MANUAL) OutlinedButton({ editing = true }) { Text("Edit") }
             if (note != null) OutlinedButton({ reading = true }) { Text("Change how it is read") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ addingRule = true }) { Text("Always exclude") }
-                TextButton({ finish(tx.copy(status = Status.IGNORED)) }) { Text("Remove") }
+                TextButton({ repo.remove(tx); onClose() }) { Text("Remove") }
             }
         }
     }
+    if (editing) AddDialog(now, old = tx) { editing = false }
     if (addingRule) RuleDialog(Rule(tx.payee), now) { addingRule = false }
     if (choosing) {
         if (tx.incoming) ChoosePurchase(tx, ledger) { choosing = false } else ChoosePaybacks(tx, ledger) { choosing = false }
@@ -368,24 +379,30 @@ fun RuleDialog(initial: Rule, now: Long, replacing: Rule? = null, onClose: () ->
     )
 }
 
-/** For cash, and anything that came without a notification, such as what is behind a [gap] in the balance. */
+/**
+ * For cash, and anything that came without a notification, such as what is behind a [gap] in the balance.
+ * With [old], corrects one that was added before.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddDialog(now: Long, gap: Gap? = null, onClose: () -> Unit) {
+fun AddDialog(now: Long, gap: Gap? = null, old: Tx? = null, onClose: () -> Unit) {
     val repo = LocalContext.current.repo
     var incoming by rememberSaveable { mutableStateOf(false) }
-    var amount by rememberSaveable { mutableStateOf(gap?.let { money(it.amount, ore = true).removeSuffix("\u00A0kr") }.orEmpty()) }
-    var payee by rememberSaveable { mutableStateOf("") }
+    var amount by rememberSaveable { mutableStateOf((gap?.amount ?: old?.amount)?.let { money(it, ore = true).removeSuffix("\u00A0kr") }.orEmpty()) }
+    var payee by rememberSaveable { mutableStateOf(old?.payee.orEmpty()) }
+    var day by rememberSaveable { mutableStateOf((old?.time ?: now).date().toEpochDay()) }
+    var choosingDay by rememberSaveable { mutableStateOf(false) }
+    val date = LocalDate.ofEpochDay(day)
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     val categorizer = LocalCategorizing.current.of
     var choosing by remember { mutableStateOf(false) }
     val parsed = parseMoney(amount)?.takeIf { it > 0 }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Add a payment") },
+        title = { Text(if (old == null) "Add a payment" else "Edit the payment") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (gap == null) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                if (gap == null && old == null) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     listOf("Paid", "Received").forEachIndexed { i, label ->
                         SegmentedButton(incoming == (i == 1), { incoming = i == 1 }, SegmentedButtonDefaults.itemShape(i, 2)) {
                             Text(label)
@@ -394,7 +411,15 @@ fun AddDialog(now: Long, gap: Gap? = null, onClose: () -> Unit) {
                 }
                 MoneyField(amount, { amount = it }, "Amount")
                 OutlinedTextField(payee, { payee = it }, label = { Text("Description") }, singleLine = true)
-                if (!incoming) Box {
+                if (gap == null) {
+                    OutlinedButton({ choosingDay = true }, Modifier.fillMaxWidth()) { Text(date.title()) }
+                    if (day < categorizer.settings.startDay) Text(
+                        "This is before the app started counting, so it does not change your budget.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                // An old one has its category in the sheet behind this.
+                if (!incoming && old == null) Box {
                     val found = categorizer[category] ?: categorizer[categorizer.current(Shops.category(payee, categorizer.learned))]
                     OutlinedButton({ choosing = true }, Modifier.fillMaxWidth()) { Text(found?.let { "${it.emoji} ${it.name}" } ?: "Choose a category") }
                     DropdownMenu(choosing, { choosing = false }) {
@@ -407,10 +432,38 @@ fun AddDialog(now: Long, gap: Gap? = null, onClose: () -> Unit) {
         },
         confirmButton = {
             TextButton({
-                repo.addManual(parsed!!, incoming, payee.trim().ifEmpty { if (incoming) "Received" else "Payment" }, gap?.until ?: now, gap, category.takeIf { !incoming })
+                val name = payee.trim().ifEmpty { if (old?.incoming ?: incoming) "Received" else "Payment" }
+                val time = when {
+                    old != null && date == old.time.date() -> old.time
+                    date == now.date() -> now
+                    else -> date.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                }
+                if (old != null) repo.editManual(old, parsed!!, name, time)
+                else repo.addManual(parsed!!, incoming, name, gap?.until ?: time, gap, category.takeIf { !incoming })
                 onClose()
-            }, enabled = parsed != null) { Text("Add") }
+            }, enabled = parsed != null) { Text(if (old == null) "Add" else "Save") }
         },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )
+    if (choosingDay) DayDialog(date, now.date(), { day = it.toEpochDay() }) { choosingDay = false }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DayDialog(chosen: LocalDate, last: LocalDate, onChoose: (LocalDate) -> Unit, onClose: () -> Unit) {
+    // The picker counts in days of UTC, whatever the time zone.
+    val state = rememberDatePickerState(
+        chosen.toEpochDay() * DAY_MS,
+        yearRange = last.year - 10..last.year,
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis / DAY_MS <= last.toEpochDay()
+        },
+    )
+    DatePickerDialog(
+        onClose,
+        confirmButton = {
+            TextButton({ state.selectedDateMillis?.let { onChoose(LocalDate.ofEpochDay(it / DAY_MS)) }; onClose() }) { Text("OK") }
+        },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    ) { DatePicker(state) }
 }

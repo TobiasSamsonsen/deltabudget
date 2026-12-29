@@ -67,7 +67,8 @@ fun snapshot(
     return own.copy(carried = carried)
 }
 
-private fun monthAlone(settings: Settings, ledger: Ledger, now: Long, month: YearMonth, zone: ZoneId): Snapshot {
+/** The budget [month] has released by [now]. */
+private fun allowance(settings: Settings, now: Long, month: YearMonth, zone: ZoneId): Long {
     val budget = settings.budgetFor(month)
     val days = settings.daysIn(month)
     val monthStart = settings.firstDay(month)
@@ -76,7 +77,7 @@ private fun monthAlone(settings: Settings, ledger: Ledger, now: Long, month: Yea
     val from = first.startMillis(zone)
     val end = monthEnd.startMillis(zone)
 
-    val allowance = when {
+    return when {
         now < from -> 0
         now >= end -> budget * (monthEnd.toEpochDay() - first.toEpochDay()) / days
         settings.mode == Mode.DAILY -> budget * (now.toDate(zone).toEpochDay() - first.toEpochDay() + 1) / days
@@ -85,19 +86,57 @@ private fun monthAlone(settings: Settings, ledger: Ledger, now: Long, month: Yea
             (budget.toDouble() * elapsed / (end - monthStart.startMillis(zone))).toLong()
         }
     }
+}
 
+private fun monthAlone(settings: Settings, ledger: Ledger, now: Long, month: YearMonth, zone: ZoneId): Snapshot {
+    val budget = settings.budgetFor(month)
     val window = settings.window(month, zone)
     val counted = ledger.counted.filter { ledger.time(it) in window }
     val today = now.toDate(zone)
     return Snapshot(
         month = month,
         monthBudget = budget,
-        allowance = allowance,
+        allowance = allowance(settings, now, month, zone),
         spent = counted.sumOf(Tx::net),
         spentToday = counted.filter { ledger.time(it).toDate(zone) == today }.sumOf(Tx::net),
-        perDay = budget / days,
+        perDay = budget / settings.daysIn(month),
         mode = settings.mode,
     )
+}
+
+/** Where a month stood when [day] ended, or stands now if it has not. */
+data class DayDelta(val day: LocalDate, val delta: Long, val spent: Long)
+
+/** How [month] has gone, day by day, without what was carried over. The last one is its [Snapshot.result]. */
+fun deltas(settings: Settings, ledger: Ledger, now: Long, month: YearMonth, zone: ZoneId = ZoneId.systemDefault()): List<DayDelta> {
+    val window = settings.window(month, zone)
+    if (window.isEmpty() || now < window.first) return emptyList()
+    val perDay = ledger.counted.filter { ledger.time(it) in window }
+        .groupBy { ledger.time(it).toDate(zone) }.mapValues { (_, txs) -> txs.sumOf(Tx::net) }
+    val last = minOf(now, window.last).toDate(zone)
+    // A payment can have a time ahead of now if the clock was changed. It counts already, so it belongs to the last day.
+    val later = perDay.filterKeys { it > last }.values.sum()
+    var total = 0L
+    return generateSequence(window.first.toDate(zone)) { it.plusDays(1) }.takeWhile { it <= last }.map { day ->
+        val spent = (perDay[day] ?: 0) + if (day == last) later else 0
+        total += spent
+        val end = day.plusDays(1).startMillis(zone)
+        // At midnight itself, a whole new day has been added in one go.
+        val at = minOf(now, if (settings.mode == Mode.DAILY) end - 1 else end)
+        DayDelta(day, allowance(settings, at, month, zone) - total, spent)
+    }.toList()
+}
+
+/** Round amounts from below the lowest of [values] to above the highest, always with zero. */
+fun ticks(values: List<Long>): List<Long> {
+    val low = minOf(0, values.minOrNull() ?: 0)
+    val high = maxOf(0, values.maxOrNull() ?: 0)
+    var size = 100L
+    while (size * 10 * 3 < high - low) size *= 10
+    val step = listOf(1, 2, 5, 10).map { it * size }.first { it * 3 >= high - low }
+    val from = Math.floorDiv(low, step)
+    val to = maxOf(-Math.floorDiv(-high, step), from + 1)
+    return (from..to).map { it * step }
 }
 
 fun Tx.net() = if (incoming) -amount else amount

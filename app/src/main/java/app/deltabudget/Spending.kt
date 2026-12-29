@@ -156,6 +156,15 @@ fun usual(settings: Settings, ledger: Ledger, categorizer: Categorizer, now: Lon
     return Usual(months.size, all.groupBy { it.id }.mapValues { (_, t) -> t.sumOf { it.total } / months.size })
 }
 
+private const val NEAR_PERCENT = 90
+
+/** Categories that have used up nearly all of their limit in [month] or more, with what they came to, the furthest over first. */
+fun nearLimits(settings: Settings, spending: Breakdown, month: YearMonth): List<Pair<Category, Long>> = settings.categories
+    .mapNotNull { c -> c.limitFor(month)?.let { limit -> Triple(c, spending[c.id]?.total ?: 0, limit) } }
+    .filter { (_, total, limit) -> total * 100 >= limit * NEAR_PERCENT }
+    .sortedByDescending { (_, total, limit) -> total - limit }
+    .map { (c, total, _) -> c to total }
+
 /** How much [amount] differs from [usual], or null if it is about the same. */
 fun notable(amount: Long, usual: Long): Long? = (amount - usual).takeIf { abs(it) >= 5000 && abs(it) >= usual / 10 }
 

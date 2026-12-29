@@ -70,6 +70,11 @@ fun LocalDate.title(today: LocalDate = LocalDate.now()): String = when (this) {
     else -> format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH))
 }
 
+/** For use after other words. */
+fun LocalDate.inSentence(): String = title().replace("Today", "today").replace("Yesterday", "yesterday").let {
+    if (year == LocalDate.now().year) it else "$it $year"
+}
+
 fun Long.clock(): String =
     Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
 

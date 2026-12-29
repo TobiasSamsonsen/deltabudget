@@ -22,6 +22,15 @@ data class Backup(val format: Int, val settings: Settings, val payments: List<Tx
     }
 }
 
+private const val REMIND_DAYS = 30
+
+/** Whether it is time to remind the user: a month since the last backup, or since the start, and since they put it away. */
+fun Settings.backupDue(ledger: Ledger, now: Long): Boolean {
+    val since = if (lastBackup > 0) lastBackup else ledger.txs.minOfOrNull { it.time } ?: return false
+    return now - since >= REMIND_DAYS * DAY_MS && now.toDate().toEpochDay() - backupAskedAway >= REMIND_DAYS &&
+        ledger.txs.any { it.time > lastBackup }
+}
+
 /** A table for Excel or Sheets. Semicolons and decimal commas are what a Norwegian spreadsheet expects. */
 fun csv(ledger: Ledger, settings: Settings = Settings(), zone: ZoneId = ZoneId.systemDefault()): String {
     fun kroner(ore: Long) = "%s%d,%02d".format(if (ore < 0) "-" else "", kotlin.math.abs(ore) / 100, kotlin.math.abs(ore) % 100)

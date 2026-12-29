@@ -214,6 +214,12 @@ class BackupTest {
     )
 
     @Test fun roundTrip() {
+        val now = 100 * DAY_MS
+        fun due(s: Settings, vararg days: Int) = s.backupDue(Ledger(days.map { Tx(it.toLong(), it * DAY_MS, 1, false, "", "", "", "", "", Status.COUNTED) }), now)
+        assertEquals(listOf(false, false, true), listOf(due(Settings()), due(Settings(), 80), due(Settings(), 60)))
+        // A month after the last one, if there is anything new, and not right after it was put away
+        assertEquals(listOf(true, false, false), listOf(60, 80, 65).map { due(Settings(lastBackup = it * DAY_MS), 10, 63) })
+        assertEquals(false, due(Settings(backupAskedAway = 95), 10))
         val b = Backup(Backup.FORMAT, Settings(budgets = mapOf("2026-11" to 5L), rules = listOf(Rule("a", 3))), txs)
         assertEquals(b, Backup.decode(b.encode()))
         assertNull(Backup.decode("hello"))

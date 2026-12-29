@@ -54,7 +54,7 @@ import app.deltabudget.repo
 import java.time.LocalDate
 import java.time.YearMonth
 
-private enum class Dialog { BUDGET, APPS, MONTH }
+private enum class Dialog { BUDGET, APPS, MONTH, GRAPH }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -132,6 +132,9 @@ fun SettingsScreen(settings: Settings, s: Snapshot, onRules: () -> Unit, onCateg
         Section("Spending")
         LinkRow("Categories", "Names, limits and the shops in them", onClick = onCategories)
 
+        Section("History")
+        LinkRow("Graph of a month", settings.monthGraph.title) { dialog = Dialog.GRAPH }
+
         Section("Money you receive")
         SwitchItem("Count Vipps", "When a friend pays their share, it goes back into your budget", settings.countVipps) { on ->
             repo.update { it.copy(countVipps = on) }
@@ -157,13 +160,14 @@ fun SettingsScreen(settings: Settings, s: Snapshot, onRules: () -> Unit, onCateg
         }
 
         Section("Your data")
-        DataRows()
+        DataRows(settings.lastBackup)
     }
 
     when (dialog) {
         Dialog.BUDGET -> BudgetDialog(settings, month) { dialog = null }
         Dialog.APPS -> AppsDialog(settings) { dialog = null }
         Dialog.MONTH -> MonthDialog(settings) { dialog = null }
+        Dialog.GRAPH -> GraphDialog(settings) { dialog = null }
         null -> Unit
     }
 }

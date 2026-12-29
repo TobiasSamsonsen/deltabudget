@@ -85,11 +85,21 @@ class Repo(private val context: Context) {
 
     /** [gap] is given when this is the payment that explains it. */
     fun addManual(amount: Long, incoming: Boolean, payee: String, time: Long, gap: Gap? = null, category: String? = null) {
-        val key = if (gap != null) "$GAP_KEY${gap.id}" else "$MANUAL$time"
+        // Not from [time], which can be the same for several that are added afterwards.
+        val key = if (gap != null) "$GAP_KEY${gap.id}" else "$MANUAL${System.currentTimeMillis()}"
         val tx = Tx(0, time, amount, incoming, payee, MANUAL, "Added by you", "", key, Status.COUNTED, category = category)
         val excluded = settings.value.rules.any { it.matches(tx) }
         db.insert(if (excluded) tx.copy(status = Status.EXCLUDED) else tx)
         reload()
+    }
+
+    /** Corrects a payment that was added by hand. */
+    fun editManual(tx: Tx, amount: Long, payee: String, time: Long) = edit(tx.copy(amount = amount, payee = payee, time = time).withValidParts())
+
+    /** Takes the payment away, with the chance to regret it. */
+    fun remove(tx: Tx) {
+        edit(tx.copy(status = Status.IGNORED))
+        changes.tryEmit(Change("${tx.payee} is removed", tx.id, { txs.find { it.id == tx.id }?.let { edit(it.copy(status = tx.status)) } }))
     }
 
     /** Says what money received was for; null if it was not for a purchase. */
@@ -133,10 +143,11 @@ class Repo(private val context: Context) {
     fun restore(backup: Backup) {
         db.replaceAll(backup.payments)
         _ledger.value = Ledger(db.all())
-        update { backup.settings }
+        // It is in a file, or it could not have been restored.
+        update { backup.settings.copy(lastBackup = System.currentTimeMillis()) }
     }
 
-    /** What was last done to a category, for the user to undo or extend. */
+    /** What was last done to a category, or removed, for the user to undo or extend. */
     val changes = MutableSharedFlow<Change>(extraBufferCapacity = 8)
 
     /**

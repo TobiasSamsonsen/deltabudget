@@ -158,6 +158,16 @@ fun List<NoteRule>.with(rule: NoteRule, replacing: NoteRule? = null): List<NoteR
 
 enum class Mode { DAILY, CONTINUOUS }
 
+/** The ways to show how a month went, day by day. */
+enum class MonthGraph(val title: String, val meaning: String) {
+    LINE("Line", "How far ahead or behind you were"),
+    SIMPLE("Simple line", "The same, without amounts at the side"),
+    BARS("Bars", "One for each day"),
+    SPENDING("Line and spending", "Also what each day cost"),
+    TOTALS("Spent against budget", "Both added up through the month"),
+    CALENDAR("Calendar", "A number for each day"),
+}
+
 @Serializable
 data class Settings(
     /** Budget in øre from the given month ("2026-12") onwards, so that old months keep theirs. */
@@ -190,6 +200,13 @@ data class Settings(
     val showLatest: Boolean = true,
     /** The day, as an epoch day, the question about unknown shops was put away on. */
     val askedAway: Long = 0,
+    val monthGraph: MonthGraph = MonthGraph.LINE,
+    /** Whether [monthGraph] has the best and the worst day marked. */
+    val markDays: Boolean = true,
+    /** When everything was last saved to a file. Zero for never. */
+    val lastBackup: Long = 0,
+    /** The day, as an epoch day, the reminder to back up was put away on. */
+    val backupAskedAway: Long = 0,
 ) {
     fun budgetFor(month: YearMonth): Long =
         budgets.filterKeys { it <= month.toString() }.maxByOrNull { it.key }?.value
