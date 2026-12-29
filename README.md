@@ -45,7 +45,7 @@ behind your budget you are, in a permanent notification and a widget.
   edited later.
 - Recent notifications from the chosen apps are kept for 45 days, and are not part of backups.
 - Notifications that mention money but are unclear are listed under "Needs a look" instead of guessed at.
-- Every month is kept, with the budget it had: how it ended compared with the others, and a graph of how far ahead
+- Every month is kept, with the budget it had, which can be corrected later, as can the first day that counts: how it ended compared with the others, and a graph of how far ahead
   or behind you were each day. Choose between six kinds of graph, and tap a day to
   see what was paid.
 - The app has no internet permission and is left out of cloud backups.

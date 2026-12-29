@@ -22,6 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -44,10 +45,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.deltabudget.DeltaWidget
 import app.deltabudget.Mode
 import app.deltabudget.Settings
 import app.deltabudget.Snapshot
+import app.deltabudget.emptyMonths
 import app.deltabudget.money
 import app.deltabudget.usualBudget
 import app.deltabudget.withUsualBudget
@@ -56,7 +59,7 @@ import app.deltabudget.repo
 import java.time.LocalDate
 import java.time.YearMonth
 
-private enum class Dialog { BUDGET, APPS, MONTH, GRAPH }
+private enum class Dialog { BUDGET, APPS, MONTH, START, GRAPH }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -106,16 +109,11 @@ fun SettingsScreen(settings: Settings, s: Snapshot, onRules: () -> Unit, onCateg
                 if (isReset) "Started this month from zero" else "Carried over ${money(s.carried, sign = true)}",
                 if (isReset) "Tap to carry over after all" else "Tap to start this month from zero instead",
             ) {
-                repo.update { it.copy(carryResets = if (isReset) it.carryResets - "$month" else it.carryResets + "$month") }
+                repo.carryInto(month, isReset)
             }
         }
-        val start = LocalDate.ofEpochDay(settings.startDay)
-        if (settings.monthOf(start) == month && start > settings.firstDay(month)) {
-            val since = if (start == LocalDate.now()) "today" else start.title()
-            LinkRow(
-                "Count from the start of the month",
-                "Now counting from $since, when you installed the app. Tap to change it, if you add the earlier payments yourself.",
-            ) { repo.update { it.copy(startDay = it.firstDay(month).toEpochDay()) } }
+        LinkRow("Count from", "${LocalDate.ofEpochDay(settings.startDay).inSentence().replaceFirstChar(Char::uppercase)}. What is from before it is not part of the budget.") {
+            dialog = Dialog.START
         }
 
         Section("Reading payments")
@@ -175,6 +173,7 @@ fun SettingsScreen(settings: Settings, s: Snapshot, onRules: () -> Unit, onCateg
         Dialog.BUDGET -> BudgetDialog(settings, month) { dialog = null }
         Dialog.APPS -> AppsDialog(settings) { dialog = null }
         Dialog.MONTH -> MonthDialog(settings) { dialog = null }
+        Dialog.START -> StartDialog(settings) { dialog = null }
         Dialog.GRAPH -> GraphDialog(settings) { dialog = null }
         null -> Unit
     }
@@ -212,7 +211,7 @@ private fun BudgetDialog(settings: Settings, month: YearMonth, onClose: () -> Un
         title = { Text("Monthly budget") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Applies from ${settings.title(month)}. Earlier months keep the budget they had.")
+                Text("Applies from ${settings.title(month)}. Earlier months keep the budget they had. To correct one of those, open it under History.")
                 MoneyField(input, { input = it }, "Budget per month", isError = input.isNotBlank() && amount == null)
                 if (settings.budgetFor(month) != current) Text(
                     "${settings.title(month)} has ${money((if (amount == null) settings else settings.withUsualBudget(month, amount)).budgetFor(month))}, since not all recurring payments fall in it.",
@@ -220,10 +219,40 @@ private fun BudgetDialog(settings: Settings, month: YearMonth, onClose: () -> Un
             }
         },
         confirmButton = {
-            TextButton({ repo.update { it.withUsualBudget(month, amount!!) }; onClose() }, enabled = amount != null) { Text("Save") }
+            TextButton({ repo.setUsualBudget(month, amount!!); onClose() }, enabled = amount != null) { Text("Save") }
         },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )
+}
+
+/** Chooses the first day that counts, such as when earlier payments have been added by hand, or the first ones were only a try. */
+@Composable
+private fun StartDialog(settings: Settings, onClose: () -> Unit) {
+    val repo = LocalContext.current.repo
+    val ledger by repo.ledger.collectAsStateWithLifecycle()
+    val today = LocalDate.now()
+    var day by rememberSaveable { mutableStateOf(settings.startDay) }
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    val new = settings.copy(startDay = day)
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Count from") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("The first day that is part of the budget. Payments from before it are kept, but do not count.")
+                OutlinedButton({ choosing = true }, Modifier.fillMaxWidth()) { Text(LocalDate.ofEpochDay(day).inSentence().replaceFirstChar(Char::uppercase)) }
+                LeftNow(settings, new, ledger)
+                val empty = remember(day, ledger) { new.emptyMonths(ledger, today) }
+                if (settings.carryOver && day < settings.startDay && empty.isNotEmpty()) Text(
+                    (if (empty.size == 1) "${settings.title(empty[0])} has no payments, so all of its budget counts" else "${empty.size} of the months have no payments, so all of their budget counts") +
+                        " as left. Add what you paid, or let the month after start from zero under History.",
+                )
+            }
+        },
+        confirmButton = { TextButton({ repo.startFrom(LocalDate.ofEpochDay(day)); onClose() }, enabled = day != settings.startDay) { Text("Save") } },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    )
+    if (choosing) DayDialog(LocalDate.ofEpochDay(day), minOf(LocalDate.ofEpochDay(settings.startDay), today.minusYears(5))..today, { day = it.toEpochDay() }) { choosing = false }
 }
 
 @Composable

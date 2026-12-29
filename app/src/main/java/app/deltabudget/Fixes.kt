@@ -82,9 +82,41 @@ private fun Settings.nextMonth(due: Due, today: LocalDate): YearMonth {
     return if (isPaid || startDay > firstDay(month).toEpochDay()) month.plusMonths(1) else month
 }
 
+/** The first month that counts, which may do so from a day within it. */
+val Settings.firstMonth: YearMonth get() = monthOf(LocalDate.ofEpochDay(startDay))
+
+/**
+ * The budgets, to change from [month] on. A month from before the first one follows it, so what those have had is
+ * written down. Otherwise they would change as well.
+ */
+internal fun Settings.keptBefore(month: YearMonth): Map<String, Long> {
+    val last = month.minusMonths(1)
+    return if (budgets.isEmpty() || month <= firstMonth || budgets.keys.any { it < "$month" }) budgets else budgets + ("$last" to budgetFor(last))
+}
+
+/** Corrects the budget of [month], and of all after it if [later]. No others change. */
+fun Settings.correcting(month: YearMonth, amount: Long, later: Boolean): Settings {
+    val kept = keptBefore(month)
+    val next = month.plusMonths(1)
+    return copy(budgets = (if (later) kept.filterKeys { it < "$month" } else kept + ("$next" to budgetFor(next))) + ("$month" to amount))
+}
+
+/** The months after [month] that would get another budget if it was to apply to them as well, with what they have. */
+fun Settings.replacedAfter(month: YearMonth, amount: Long): List<Pair<YearMonth, Long>> =
+    budgets.filter { (m, budget) -> m > "$month" && budget != amount }.map { (m, budget) -> YearMonth.parse(m) to budget }.sortedBy { it.first }
+
+/** Lets [month] start from zero, or with what the ones before it left. */
+fun Settings.carryingInto(month: YearMonth, carry: Boolean) = copy(carryResets = if (carry) carryResets - "$month" else carryResets + "$month")
+
+/** The months from the first to that of [today] without a payment, whose whole budget counts as left. */
+fun Settings.emptyMonths(ledger: Ledger, today: LocalDate): List<YearMonth> {
+    val used = ledger.counted.map { monthOf(it.time.toDate()) }.toSet()
+    return generateSequence(firstMonth) { it.plusMonths(1) }.takeWhile { it < monthOf(today) }.filter { it !in used }.toList()
+}
+
 /** Changes the budget by [amount] from [month] on. */
 internal fun Settings.changing(month: YearMonth, amount: Long): Settings {
-    val from = budgets + ("$month" to budgetFor(month))
+    val from = keptBefore(month) + ("$month" to budgetFor(month))
     return copy(budgets = from.mapValues { (m, budget) -> if (m >= "$month") maxOf(0, budget + amount) else budget })
 }
 
@@ -97,7 +129,7 @@ fun Settings.usualBudget(month: YearMonth): Long = budgets.filterKeys { it > "$m
 /** Makes [amount] the usual budget. If that of [month] is another, it changes by as much. */
 fun Settings.withUsualBudget(month: YearMonth, amount: Long): Settings {
     val by = amount - usualBudget(month)
-    val from = budgets + ("$month" to budgetFor(month))
+    val from = keptBefore(month) + ("$month" to budgetFor(month))
     return copy(budgets = from.mapValues { (m, budget) -> if (m < "$month") budget else (budget + by).takeIf { it > 0 } ?: amount })
 }
 
@@ -116,16 +148,22 @@ fun Settings.adjusting(due: Due, today: LocalDate): Settings =
 
 /** What can be stored or restored but not worked with is left out or put right, so that the app always opens. */
 fun Settings.repaired(): Settings = copy(
+    budgets = budgets.filter { (month, budget) -> isMonth(month) && budget in 0..MAX_AMOUNT },
+    carryResets = carryResets.filterTo(mutableSetOf(), ::isMonth),
+    startDay = startDay.coerceIn(0, LAST_DAY),
+    monthStart = monthStart.coerceIn(1, 28),
     recurring = recurring.filter { it.amount in 1..MAX_AMOUNT && it.id != NONE }.distinctBy { it.id }.map { r ->
         r.copy(
             every = r.every.copy(times = r.every.times.coerceIn(1, MAX_TIMES)),
             day = r.day.coerceIn(0, LAST_DAY),
-            since = r.since.takeIf { runCatching { YearMonth.parse(it) }.isSuccess }.orEmpty(),
+            since = r.since.takeIf(::isMonth).orEmpty(),
             price = r.price?.takeIf { it in 1..MAX_AMOUNT },
             raised = r.raised.coerceIn(0, MAX_AMOUNT),
         )
     },
 )
+
+private fun isMonth(text: String) = runCatching { YearMonth.parse(text) }.isSuccess
 
 const val MAX_TIMES = 52
 private const val LAST_DAY = 60_000L

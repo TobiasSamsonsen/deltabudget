@@ -133,6 +133,47 @@ class SetupTest {
         assertEquals(listOf(310_000L, 610_000L, 1_510_000L, 1_510_000L), budgets(out.including(d, december)))
     }
 
+    @Test fun correctingAnEarlierMonth() {
+        val r = kotlin.random.Random(5)
+        val months = (0L..12).map { YearMonth.of(2026, 1).plusMonths(it) }
+        repeat(500) {
+            val s = Settings(
+                budgets = months.shuffled(r).take(r.nextInt(1, 5)).associate { "$it" to r.nextLong(1, 1_000_000) },
+                startDay = LocalDate.of(2026, 1, 5).toEpochDay(), monthStart = r.nextInt(1, 29).let { if (it > 5) 1 else it },
+            )
+            val month = months.random(r)
+            val amount = r.nextLong(1, 1_000_000)
+            val old = months.associateWith(s::budgetFor)
+            assertEquals(old + (month to amount), s.correcting(month, amount, false).let { months.associateWith(it::budgetFor) })
+            assertEquals(old.mapValues { (m, b) -> if (m >= month) amount else b }, s.correcting(month, amount, true).let { months.associateWith(it::budgetFor) })
+            // Neither does any other change reach back
+            for (new in listOf(s.withUsualBudget(month, amount), s.changing(month, amount), Setup(listOf(item("Rent", 1_000, "2026-12-20")), makeRoom = true).applied(s, none, today).settings)) {
+                val from = if (new.recurring.isEmpty()) month else december
+                assertEquals(old.filterKeys { it < from }, months.filter { it < from }.associateWith(new::budgetFor))
+            }
+        }
+        assertEquals(listOf(december to 5L), base.copy(budgets = mapOf("2026-10" to 1L, "2026-12" to 5L, "2027-01" to 7L)).replacedAfter(december.minusMonths(1), 7L))
+    }
+
+    @Test fun whatCannotBeAMonth() {
+        val bad = base.copy(budgets = base.budgets + mapOf("x" to 5L, "2026-12" to -5L), carryResets = setOf("", "2026-12"), monthStart = 40, startDay = -3)
+        assertEquals(base.copy(carryResets = setOf("2026-12"), monthStart = 28, startDay = 0), bad.repaired())
+        assertEquals(base, base.repaired())
+    }
+
+    @Test fun whatACorrectionDoesToNow() {
+        val s = base.copy(budgets = mapOf("2026-11" to 300_000L, "2026-12" to 310_000L))
+        val before = snapshot(s, none, at(today)).delta
+        assertEquals(before + 30_000, snapshot(s.correcting(december.minusMonths(1), 330_000, false), none, at(today)).delta)
+        val zero = s.carryingInto(december, false)
+        assertEquals(before - 300_000, snapshot(zero, none, at(today)).delta)
+        assertEquals(s, zero.carryingInto(december, true))
+        // From the first of October instead, with nothing in it
+        val early = s.copy(startDay = LocalDate.of(2026, 10, 1).toEpochDay())
+        assertEquals(before + 300_000, snapshot(early, none, at(today)).delta)
+        assertEquals(listOf(december.minusMonths(2)), early.emptyMonths(Ledger(listOf(tx("Kiwi", 1, "2026-11-04"))), today))
+    }
+
     @Test fun whatToChooseFrom() {
         val txs = (1..9).map { tx("Kiwi", 200_000, "2026-12-0$it") } + tx("Utleier", 900_000, "2026-12-01") + tx("Spotify", 12_900, "2026-11-20") +
             tx("Elkjøp", 700_000, "2026-11-25") + tx("Gammel", 900_000, "2026-06-01")

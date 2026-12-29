@@ -403,4 +403,4 @@ fun LimitDialog(category: Category, month: YearMonth, title: String, onClose: ()
 }
 
 /** For an amount field that has its own "kr". */
-private fun plainMoney(amount: Long) = money(amount, ore = true).removeSuffix("\u00A0kr")
+internal fun plainMoney(amount: Long) = money(amount, ore = true).removeSuffix("\u00A0kr")

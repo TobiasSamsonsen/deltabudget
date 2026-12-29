@@ -27,7 +27,9 @@ fun Setup.applied(settings: Settings, ledger: Ledger, today: LocalDate): Applied
     val month = settings.monthOf(today)
     var new = if (budget == null) settings else settings.copy(
         // In the place of any that has been made for later months.
-        budgets = settings.budgets.filterKeys { it < "$month" } + ("$month" to budget), recurring = settings.recurring.map { it.copy(raised = 0) },
+        budgets = (if (settings.budgets.isEmpty() && month > settings.firstMonth) mapOf("${month.minusMonths(1)}" to budget) else settings.keptBefore(month).filterKeys { it < "$month" }) +
+            ("$month" to budget),
+        recurring = settings.recurring.map { it.copy(raised = 0) },
     )
     for (r in items) new = new.withRecurring(r, today)
     new = new.copy(notRecurring = new.notRecurring + (declined - items.map { it.shop }.toSet()), recurringAsked = true)
@@ -68,7 +70,7 @@ private fun Settings.withRoomFor(dues: List<Due>, before: Settings, ledger: Ledg
     val each = dues.associate { it.of.id to it.perYear / 12 }
     val later = dues.sumOf { it.perYear } / 12
     val from = budgetFor(next)
-    return withBudget(month, budgetFor(month) + if (counted > 0) (now * daysIn(month) + counted - 1) / counted else 0).let { s ->
+    return copy(budgets = keptBefore(month)).withBudget(month, budgetFor(month) + if (counted > 0) (now * daysIn(month) + counted - 1) / counted else 0).let { s ->
         s.copy(
             budgets = s.budgets + s.budgets.filterKeys { it > "$month" }.mapValues { it.value + later } + if ("$next" in budgets) emptyMap() else mapOf("$next" to from + later),
             recurring = s.recurring.map { r -> each[r.id]?.let { r.copy(raised = it) } ?: r },

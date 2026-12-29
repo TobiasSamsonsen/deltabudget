@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
+import java.time.YearMonth
 
 /**
  * All state: payments in SQLite, settings in preferences. Only used from the main thread, which is where
@@ -71,7 +72,7 @@ class Repo(private val context: Context) {
         }
     }
 
-    /** Something the user does about recurring payments, with the chance to regret it. */
+    /** Something the user does about recurring payments or the budget, with the chance to regret it. */
     private fun fix(text: String, change: (Settings) -> Settings, onUndo: () -> Unit = {}) {
         val before = settings.value
         update(change)
@@ -79,10 +80,26 @@ class Repo(private val context: Context) {
             Change(text, 0, {
                 onUndo()
                 _ledger.value = Ledger(db.all())
-                update { it.copy(recurring = before.recurring, belongs = before.belongs, budgets = before.budgets, notRecurring = before.notRecurring) }
+                update {
+                    it.copy(
+                        recurring = before.recurring, belongs = before.belongs, budgets = before.budgets, notRecurring = before.notRecurring,
+                        startDay = before.startDay, carryResets = before.carryResets,
+                    )
+                }
             }),
         )
     }
+
+    fun setUsualBudget(month: YearMonth, amount: Long) = fix("The budget is changed", { it.withUsualBudget(month, amount) })
+
+    /** See [correcting]. */
+    fun correctBudget(month: YearMonth, amount: Long, later: Boolean) = fix("The budget is changed", { it.correcting(month, amount, later) })
+
+    fun carryInto(month: YearMonth, carry: Boolean) =
+        fix(if (carry) "What was left before is carried over" else "The month starts from zero", { it.carryingInto(month, carry) })
+
+    /** Payments and budget from before [day] do not count. */
+    fun startFrom(day: LocalDate) = fix("The first day is changed", { it.copy(startDay = day.toEpochDay()) })
 
     /** Adds [r], or changes it. See [editing]. */
     fun editRecurring(r: Recurring, today: LocalDate) = update { it.editing(r, ledger.value, today) }

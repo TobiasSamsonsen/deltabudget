@@ -3,18 +3,28 @@ package app.deltabudget.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -28,6 +38,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.deltabudget.BAR_DAYS
 import app.deltabudget.Ledger
@@ -35,10 +47,15 @@ import app.deltabudget.Settings
 import app.deltabudget.Snapshot
 import app.deltabudget.Status
 import app.deltabudget.Tx
+import app.deltabudget.correcting
 import app.deltabudget.deltas
+import app.deltabudget.firstMonth
 import app.deltabudget.isPlanned
 import app.deltabudget.mentions
 import app.deltabudget.money
+import app.deltabudget.parseMoney
+import app.deltabudget.replacedAfter
+import app.deltabudget.repo
 import app.deltabudget.shopTotals
 import app.deltabudget.snapshot
 import java.time.LocalDate
@@ -57,7 +74,7 @@ fun HistoryScreen(
     modifier: Modifier,
 ) {
     val current = settings.monthOf(now.date())
-    val first = settings.monthOf(LocalDate.ofEpochDay(settings.startDay)).coerceAtMost(current)
+    val first = settings.firstMonth.coerceAtMost(current)
     val months = generateSequence(current) { it.minusMonths(1) }.takeWhile { it >= first }.toList()
     val results = remember(settings, ledger, now) { months.map { snapshot(settings, ledger, now, it) } }
     // One scale for all, so that months can be compared. A few kroner do not fill it.
@@ -129,12 +146,15 @@ fun MonthScreen(
     val day = days.find { it.day.toEpochDay() == picked }
     val shown = if (day == null) list else list.filter { ledger.time(it).date() == day.day }
     var byShop by rememberSaveable { mutableStateOf(false) }
+    var correcting by rememberSaveable { mutableStateOf(false) }
+    if (correcting) CorrectDialog(settings, ledger, now, s.month) { correcting = false }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             MonthSummary(null, s, s.month == settings.monthOf(now.date()), Modifier.padding(16.dp)) {
                 DeltaGraph(days, settings.firstDay(s.month.plusMonths(1)), settings.monthGraph, settings.markDays, day) { picked = it?.day?.toEpochDay() }
             }
         }
+        item { Corrections(settings, s) { correcting = true } }
         if (list.isEmpty()) {
             item { Heading("No payments", "Nothing was recorded this month.") }
             return@LazyColumn
@@ -165,6 +185,76 @@ fun MonthScreen(
             if (other.isNotEmpty()) item { ShopRow("Money received", other.size, other.sumOf { ledger.effect(it) }, null) }
         }
     }
+}
+
+/** What can be put right about a month, also long after it. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Corrections(settings: Settings, s: Snapshot, onBudget: () -> Unit) {
+    val repo = LocalContext.current.repo
+    FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onBudget) { Text(if (s.monthBudget == 0L) "Set the budget" else "Change the budget") }
+        val isReset = s.month.toString() in settings.carryResets
+        if (settings.carryOver && (isReset || s.carried != 0L)) {
+            OutlinedButton({ repo.carryInto(s.month, isReset) }) { Text(if (isReset) "Carry over from before" else "Start from zero") }
+        }
+    }
+}
+
+/** Changes the budget [month] has or had, alone or with those after it. */
+@Composable
+private fun CorrectDialog(settings: Settings, ledger: Ledger, now: Long, month: YearMonth, onClose: () -> Unit) {
+    val repo = LocalContext.current.repo
+    val current = settings.budgetFor(month)
+    var input by rememberSaveable { mutableStateOf(if (current == 0L) "" else plainMoney(current)) }
+    var later by rememberSaveable { mutableStateOf(false) }
+    val amount = parseMoney(input)?.takeIf { it > 0 }
+    val new = amount?.let { settings.correcting(month, it, later) } ?: settings
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(settings.title(month)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                MoneyField(input, { input = it }, "Budget for the month", isError = input.isNotBlank() && amount == null)
+                Column(Modifier.selectableGroup()) {
+                    listOf(false to "Only this month", true to "Also all months after it").forEach { (value, text) ->
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(later == value, role = Role.RadioButton) { later = value },
+                            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                        ) {
+                            RadioButton(later == value, null)
+                            Text(text, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+                val replaced = if (later && amount != null) settings.replacedAfter(month, amount) else emptyList()
+                if (replaced.isNotEmpty()) Text(
+                    "This replaces " + (replaced.take(SHOWN).map { (m, budget) -> "${money(budget)} from ${settings.title(m)}" } +
+                        listOfNotNull("${replaced.size - SHOWN} more".takeIf { replaced.size > SHOWN })).joinToString(", ") + ".",
+                )
+                val start = LocalDate.ofEpochDay(settings.startDay)
+                if (month == settings.firstMonth && start > settings.firstDay(month)) Text("Only the part of it from ${start.inSentence()} counts. You can change that day in Settings.")
+                if (month < settings.monthOf(now.date())) {
+                    val result = remember(new, ledger, now) { snapshot(new, ledger, now, month).result }
+                    Text("The month ends at ${money(result, sign = true)}.")
+                }
+                LeftNow(settings, new, ledger)
+            }
+        },
+        confirmButton = { TextButton({ repo.correctBudget(month, amount!!, later); onClose() }, enabled = amount != null) { Text("Save") } },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } },
+    )
+}
+
+private const val SHOWN = 3
+
+/** What changing [old] to [new] does to what there is to spend right now. Earlier months are carried over to it. */
+@Composable
+internal fun LeftNow(old: Settings, new: Settings, ledger: Ledger) {
+    val now = remember { System.currentTimeMillis() }
+    val before = remember(old, ledger) { snapshot(old, ledger, now).delta }
+    val after = remember(new, ledger) { snapshot(new, ledger, now).delta }
+    if (before != after) Text("What is left to spend right now goes from ${money(before, sign = true)} to ${money(after, sign = true)}.")
 }
 
 @Composable

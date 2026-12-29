@@ -438,7 +438,7 @@ fun AddDialog(now: Long, gap: Gap? = null, old: Tx? = null, onClose: () -> Unit)
                 if (gap == null) {
                     OutlinedButton({ choosingDay = true }, Modifier.fillMaxWidth()) { Text(date.title()) }
                     if (day < categorizer.settings.startDay) Text(
-                        "This is before the app started counting, so it does not change your budget.",
+                        "This is before the app started counting, so it does not change your budget. You can choose an earlier first day in Settings.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
