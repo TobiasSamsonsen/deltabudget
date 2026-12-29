@@ -39,11 +39,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.deltabudget.Category
+import app.deltabudget.Due
 import app.deltabudget.Gap
 import app.deltabudget.Ledger
 import app.deltabudget.Mode
@@ -55,9 +57,11 @@ import app.deltabudget.Surfaces
 import app.deltabudget.Tx
 import app.deltabudget.backupDue
 import app.deltabudget.breakdown
+import app.deltabudget.due
 import app.deltabudget.money
 import app.deltabudget.nearLimits
 import app.deltabudget.parseMoney
+import app.deltabudget.recognisable
 import app.deltabudget.repo
 import java.time.LocalDate
 import java.time.YearMonth
@@ -71,6 +75,8 @@ fun HomeScreen(
     onOpen: (Tx) -> Unit,
     onFillGap: (Gap) -> Unit,
     onCategory: (String) -> Unit,
+    onRecurring: () -> Unit,
+    onSetup: () -> Unit,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -89,6 +95,11 @@ fun HomeScreen(
     val categorizer = LocalCategorizing.current.of
     val unsorted = remember(categorizer) { categorizer.unsorted() }
     val near = remember(categorizer, s.month) { nearLimits(settings, breakdown(ledger, categorizer, settings.window(s.month)), s.month) }
+    val today = LocalDate.now()
+    val coming = remember(categorizer, today) {
+        due(settings, ledger, categorizer, today).filter { it.counts && !it.isLost && it.next <= today.plusDays(COMING_DAYS) }
+    }
+    val asked = remember(categorizer, today) { recognisable(settings, ledger, categorizer, today) }
     val backupDue = remember(settings, ledger) { settings.backupDue(ledger, System.currentTimeMillis()) }
 
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
@@ -97,6 +108,11 @@ fun HomeScreen(
         if (!canNotify && settings.showNotification && s.monthBudget > 0) item {
             NotifyCard { canNotify = Surfaces.canNotify(context) }
         }
+        items(asked.size, { "is${asked[it].first.id}" }) { RecognizeCard(asked[it].first, asked[it].second) }
+        if (s.monthBudget > 0 && settings.recurring.isEmpty() && !settings.recurringAsked) item("setup") {
+            SetupInvitation(onSetup) { context.repo.update { it.copy(recurringAsked = true) } }
+        }
+        if (coming.isNotEmpty()) item("coming") { ComingCard(coming, today, settings.setAside, onRecurring) }
         if (near.isNotEmpty()) item("limits") { LimitsCard(near, s.month, onCategory) }
         val shop = unsorted.firstOrNull()
         if (shop != null && settings.askedAway != LocalDate.now().toEpochDay()) item("ask") {
@@ -152,10 +168,35 @@ private fun Hero(s: Snapshot) = Card(
         }
         if (s.carried != 0L) Figure("Carried over from before", money(s.carried, sign = true))
         Text(
-            "${money(s.perDay)} " + if (s.mode == Mode.DAILY) "added every midnight" else "a day, added every 15 minutes",
+            "${money(s.perDay)} " + (if (s.mode == Mode.DAILY) "added every midnight" else "a day, added every 15 minutes") +
+                if (s.setAside > 0) ". ${money(s.setAside)} is set aside for recurring payments." else "",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+private const val COMING_DAYS = 7L
+
+/** The recurring payments of the next days, so that they are no surprise to the budget. */
+@Composable
+private fun ComingCard(coming: List<Due>, today: LocalDate, setAside: Boolean, onClick: () -> Unit) = Card(
+    onClick, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer),
+) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+            Text(if (setAside) "Coming up, set aside" else "Coming up", style = MaterialTheme.typography.titleMedium)
+            Text(money(coming.sumOf { it.amount }), style = MaterialTheme.typography.titleMedium)
+        }
+        coming.forEach {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
+                val style = MaterialTheme.typography.bodyMedium
+                val color = MaterialTheme.colorScheme.onSurfaceVariant
+                Text(it.of.name, Modifier.weight(1f), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(it.time(today), style = style, color = color)
+            }
+        }
     }
 }
 
@@ -217,15 +258,15 @@ private fun GapCard(gap: Gap, onFill: (Gap) -> Unit) {
 }
 
 @Composable
-private fun Figure(label: String, value: String) = Column {
+fun Figure(label: String, value: String) = Column {
     Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text(value, style = MaterialTheme.typography.titleMedium)
+    Text(value, style = MaterialTheme.typography.titleMedium, softWrap = false)
 }
 
 @Composable
 fun Heading(title: String, text: String) = Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp)) {
     Text(title, style = MaterialTheme.typography.titleMedium)
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -243,7 +284,7 @@ private fun BudgetSetup(month: YearMonth) {
     val repo = LocalContext.current.repo
     var input by rememberSaveable { mutableStateOf("") }
     val amount = parseMoney(input)?.takeIf { it > 0 }
-    SetupCard("Set a monthly budget", "What you want to spend in a month, leaving out rent and anything else you will exclude.") {
+    SetupCard("Set a monthly budget", "What you want to spend in a month on food, fun and everything else. Rent and bills come next.") {
         MoneyField(input, { input = it }, "Budget per month")
         Button({ repo.update { it.withBudget(month, amount!!) } }, enabled = amount != null) { Text("Set budget") }
     }

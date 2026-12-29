@@ -63,7 +63,7 @@ fun missedPayments(txs: List<Tx>, dismissed: Set<Long>, since: Long): List<Gap> 
             return@mapNotNull null
         }
         // No exact explanation, so take off what surely belongs here. Cash added by hand does not.
-        val certain = nearby.filter { it.time in from..until && (it.source != MANUAL || it.key.startsWith(GAP_KEY)) }
+        val certain = nearby.filter { it.time in from..until && (it.source != MANUAL || it.key.startsWith(GAP_KEY) || it.isPlanned) }
         elsewhere -= certain.toSet()
         val left = missing - certain.sumOf(Tx::net)
         Gap(after.first.id, left, from, until)

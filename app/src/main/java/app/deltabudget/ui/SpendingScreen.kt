@@ -88,6 +88,7 @@ fun SpendingScreen(
     onMonth: (YearMonth) -> Unit,
     onCategory: (String?) -> Unit,
     onSort: () -> Unit,
+    onRecurring: () -> Unit,
     modifier: Modifier,
 ) {
     val categorizer = LocalCategorizing.current.of
@@ -121,6 +122,7 @@ fun SpendingScreen(
                 }
             }
         }
+        if (month == current) item("recurring") { RecurringCard(settings, ledger, now, onRecurring) }
         if (rows.isEmpty() && m.spending.received.isEmpty()) item("none") { Heading("Nothing spent", "There are no payments that count this month.") }
         items(rows.size, { "c${rows[it].id}" }) {
             val row = rows[it]

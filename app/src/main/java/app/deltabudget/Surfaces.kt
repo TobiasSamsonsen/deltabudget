@@ -195,7 +195,7 @@ class TickReceiver : BroadcastReceiver() {
     @SuppressLint("UnsafeProtectedBroadcastReceiver") // Not exported, and every action means the same.
     override fun onReceive(context: Context, intent: Intent) {
         schedule(context)
-        Surfaces.refresh(context)
+        context.repo.refresh()
     }
 
     companion object {

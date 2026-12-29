@@ -160,7 +160,14 @@ object Shops {
     private fun plain(words: List<String>) = words.filter { w -> w.none(Char::isDigit) }.ifEmpty { words }.joinToString(" ")
 
     /** What tells the shop from others: the chain if it is known, or else its name without shop numbers. */
-    fun key(payee: String): String = words(payee).let { find(it, chains) ?: plain(it) }
+    fun key(payee: String): String = keys[payee] ?: words(payee).let { find(it, chains) ?: plain(it) }.also {
+        if (keys.size >= KEYS_KEPT) keys.clear()
+        keys[payee] = it
+    }
+
+    /** The same names are asked for again and again, for every payment there is. */
+    private val keys = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private const val KEYS_KEPT = 5000
 
     /** False for names that say nothing about what was bought, so that nothing is learned from them. */
     fun isShop(payee: String, appName: String) = key(payee) !in nameless && !payee.trim().equals(appName.trim(), ignoreCase = true)

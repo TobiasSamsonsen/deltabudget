@@ -220,7 +220,7 @@ class BackupTest {
         // A month after the last one, if there is anything new, and not right after it was put away
         assertEquals(listOf(true, false, false), listOf(60, 80, 65).map { due(Settings(lastBackup = it * DAY_MS), 10, 63) })
         assertEquals(false, due(Settings(backupAskedAway = 95), 10))
-        val b = Backup(Backup.FORMAT, Settings(budgets = mapOf("2026-11" to 5L), rules = listOf(Rule("a", 3))), txs)
+        val b = Backup(Backup.FORMAT, Settings(budgets = mapOf("2026-11" to 5L), rules = listOf(Rule("a", 3)), recurring = listOf(Recurring(1, "a", "A", 5, Period.YEAR, 3)), notRecurring = setOf("b")), txs)
         assertEquals(b, Backup.decode(b.encode()))
         assertNull(Backup.decode("hello"))
         assertNull(Backup.decode("{}"))

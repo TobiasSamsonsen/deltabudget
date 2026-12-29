@@ -89,7 +89,8 @@ fun DeltaGraph(days: List<DayDelta>, end: LocalDate, kind: MonthGraph, mark: Boo
     Column(Modifier.semantics { contentDescription = description }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             if (shown == null) "How each day ended. Tap one to see it."
-            else "${shown.day.title()}: ${money(shown.delta, sign = true)}, ${money(shown.spent)} spent",
+            else "${shown.day.title()}: ${money(shown.delta, sign = true)}, ${money(shown.spent)} spent" +
+                if (shown.covered > 0) ", ${money(shown.covered)} from set aside" else "",
             style = MaterialTheme.typography.bodyMedium,
             color = if (shown == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
         )

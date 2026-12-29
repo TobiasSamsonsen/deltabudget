@@ -58,6 +58,8 @@ import app.deltabudget.Rule
 import app.deltabudget.Shops
 import app.deltabudget.Status
 import app.deltabudget.Tx
+import app.deltabudget.due
+import app.deltabudget.isPlanned
 import app.deltabudget.match
 import app.deltabudget.mentions
 import app.deltabudget.money
@@ -78,10 +80,18 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onClose
     var choosing by rememberSaveable { mutableStateOf(false) }
     var reading by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
+    var repeating by rememberSaveable { mutableStateOf(false) }
+    var belonging by rememberSaveable { mutableStateOf(false) }
+    val categories = LocalCategorizing.current.of
+    val start = categories.recurring(tx)?.takeIf { Ledger.isPurchase(tx) }
+    val today = now.date()
+    val dues = remember(categories, today) { due(categories.settings, ledger, categories, today) }
+    val repeats = dues.find { d -> d.payments.any { it.id == tx.id } }
+    var openRecurring by rememberSaveable { mutableStateOf(false) }
     val notes by repo.notes.collectAsStateWithLifecycle()
     val note = notes.find { it.repeats(tx.key, tx.time, tx.text) }
     if (reading && note != null) {
-        NoteSheet(note, tx, repo.settings.value.noteRules.firstOrNull { it.fits(note) }, notes, onClose = onClose)
+        NoteSheet(note, tx, categories.settings.noteRules.firstOrNull { it.fits(note) }, notes, onClose = onClose)
         return
     }
     fun finish(changed: Tx) {
@@ -97,7 +107,8 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onClose
                 Text(tx.payee, style = MaterialTheme.typography.titleLarge)
                 Text((if (tx.incoming) "+" else "") + money(tx.amount, ore = true), style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    "${tx.time.date().title()} at ${tx.time.clock()} · ${tx.sourceName}",
+                    // One without a notification has a day, but no time.
+                    tx.time.date().title() + (if (tx.isPlanned) "" else " at ${tx.time.clock()}") + " · ${tx.sourceName}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -134,6 +145,15 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onClose
                 if (tx.incoming && tx.status == Status.COUNTED) PaysBack(tx, ledger) { choosing = true }
                 if (Ledger.isPurchase(tx)) Sharing(tx, ledger) { choosing = true }
             }
+            if (repeats != null) OutlinedCard({ openRecurring = true }, Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Repeats ${repeats.of.every.title.lowercase()}", style = MaterialTheme.typography.bodyLarge)
+                    Text(repeats.time(today, next = true) + if (categories.settings.setAside && repeats.counts) ". Set aside in the budget." else "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else if (start != null) OutlinedButton({ repeating = true }) { Text("It repeats") }
+            // The name does not tell it from others, but the user can.
+            else if (Ledger.isPurchase(tx) && dues.isNotEmpty()) OutlinedButton({ belonging = true }) { Text("It is a recurring payment") }
+            if (repeats != null && !tx.isPlanned) OutlinedButton({ repo.unlink(repeats.of, tx); onClose() }) { Text(repeats.of.isNot(tx)) }
             if (tx.source == MANUAL) OutlinedButton({ editing = true }) { Text("Edit") }
             if (note != null) OutlinedButton({ reading = true }) { Text("Change how it is read") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -142,6 +162,9 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onClose
             }
         }
     }
+    if (openRecurring && repeats != null) RecurringSheet(repeats, today) { openRecurring = false }
+    if (repeating && start != null) RecurringDialog(start, tx, today, "Recurring payment", { repo.editRecurring(it, today) }, dues.map { it.of }, { repo.link(it, tx) }) { repeating = false }
+    if (belonging) ChooseRecurring(dues.map { it.of }, { repo.link(it, tx) }) { belonging = false }
     if (editing) AddDialog(now, old = tx) { editing = false }
     if (addingRule) RuleDialog(Rule(tx.payee), now) { addingRule = false }
     if (choosing) {
@@ -328,6 +351,7 @@ private fun AddPayback(purchase: Tx, ledger: Ledger, query: String, onClose: () 
 }
 
 private fun explain(tx: Tx) = when (tx.status) {
+    Status.DUPLICATE if tx.isPlanned -> "Off because there was a notification about it"
     Status.DUPLICATE -> "Off because another app reported the same payment"
     Status.EXCLUDED -> "Off because of a rule, the income settings or your own choice"
     else -> null
@@ -445,18 +469,18 @@ fun AddDialog(now: Long, gap: Gap? = null, old: Tx? = null, onClose: () -> Unit)
         },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )
-    if (choosingDay) DayDialog(date, now.date(), { day = it.toEpochDay() }) { choosingDay = false }
+    if (choosingDay) DayDialog(date, now.date().minusYears(10)..now.date(), { day = it.toEpochDay() }) { choosingDay = false }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DayDialog(chosen: LocalDate, last: LocalDate, onChoose: (LocalDate) -> Unit, onClose: () -> Unit) {
+fun DayDialog(chosen: LocalDate, days: ClosedRange<LocalDate>, onChoose: (LocalDate) -> Unit, onClose: () -> Unit) {
     // The picker counts in days of UTC, whatever the time zone.
     val state = rememberDatePickerState(
         chosen.toEpochDay() * DAY_MS,
-        yearRange = last.year - 10..last.year,
+        yearRange = days.start.year..days.endInclusive.year,
         selectableDates = object : SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis / DAY_MS <= last.toEpochDay()
+            override fun isSelectableDate(utcTimeMillis: Long) = LocalDate.ofEpochDay(utcTimeMillis / DAY_MS) in days
         },
     )
     DatePickerDialog(

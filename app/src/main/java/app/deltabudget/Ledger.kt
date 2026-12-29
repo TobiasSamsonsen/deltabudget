@@ -28,6 +28,8 @@ class Ledger(val txs: List<Tx>) {
      * app's report of that money.
      */
     fun isMerged(tx: Tx): Boolean {
+        // One that the app added itself, until the notification came.
+        if (tx.isPlanned && tx.status == Status.DUPLICATE) return true
         val payback = if (tx.status == Status.DUPLICATE) byId[tx.duplicateOf] else tx
         return payback != null && payback.status == Status.COUNTED && purchaseOf(payback) != null
     }

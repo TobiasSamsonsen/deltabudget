@@ -17,7 +17,7 @@ data class Share(val category: String?, val amount: Long)
 class Categorizer(val settings: Settings, private val ledger: Ledger) {
     private val byId = settings.categories.associateBy { it.id }
     val learned = settings.shopRules.associate { it.shop to it.category }
-    private val copies = ledger.txs.filter { it.duplicateOf != null }.groupBy { it.duplicateOf }
+    private val copies = ledger.txs.filter { it.duplicateOf != null && !it.isPlanned }.groupBy { it.duplicateOf }
     private val byName = HashMap<String, String?>()
 
     operator fun get(id: String?): Category? = byId[id]

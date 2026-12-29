@@ -69,7 +69,8 @@ fun SettingsScreen(settings: Settings, s: Snapshot, onRules: () -> Unit, onCateg
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         Section("Budget")
-        LinkRow("Monthly budget", settings.budgetFor(month).let { if (it == 0L) "Not set" else money(it, ore = true) }) {
+        LinkRow("Monthly budget", settings.budgetFor(month).let { if (it == 0L) "Not set" else money(it, ore = true) } +
+            if (s.setAside > 0) ", with ${money(s.setAside)} set aside for recurring payments" else "") {
             dialog = Dialog.BUDGET
         }
         Text("When it is added", inset.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
@@ -92,6 +93,11 @@ fun SettingsScreen(settings: Settings, s: Snapshot, onRules: () -> Unit, onCateg
         SwitchItem("Carry over between months", "What is left, or overspent, moves on to the next month", settings.carryOver) { on ->
             repo.update { it.copy(carryOver = on) }
         }
+        SwitchItem(
+            "Set aside recurring payments",
+            "Bills and subscriptions you have confirmed do not make the delta fall when they come. The rest of the budget is spread over the days.",
+            settings.setAside,
+        ) { on -> repo.update { it.copy(setAside = on) } }
         val isReset = month.toString() in settings.carryResets
         if (settings.carryOver && (s.carried != 0L || isReset)) {
             LinkRow(

@@ -12,13 +12,14 @@ data class Backup(val format: Int, val settings: Settings, val payments: List<Tx
     fun encode() = json.encodeToString(this)
 
     companion object {
-        /** 2 added values and words to [NoteRule], without which its rules would be misread. 3 added categories. 4 added keywords to [NoteRule]. */
-        const val FORMAT = 4
+        /** 2 added values and words to [NoteRule], without which its rules would be misread. 3 added categories. 4 added keywords to [NoteRule].
+         *  5 added recurring payments, which the budget has room for. */
+        const val FORMAT = 5
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
         /** Null if [text] is not a backup, or is from a newer version that this one may misread. */
         fun decode(text: String): Backup? =
-            runCatching { json.decodeFromString<Backup>(text) }.getOrNull()?.takeIf { it.format in 1..FORMAT }
+            runCatching { json.decodeFromString<Backup>(text) }.getOrNull()?.takeIf { it.format in 1..FORMAT }?.let { it.copy(settings = it.settings.repaired()) }
     }
 }
 
@@ -42,7 +43,7 @@ fun csv(ledger: Ledger, settings: Settings = Settings(), zone: ZoneId = ZoneId.s
     val categorizer = Categorizer(settings, ledger)
     fun name(id: String?) = categorizer[id]?.name ?: "Uncategorised"
     val date = DateTimeFormatter.ofPattern("yyyy-MM-dd;HH:mm")
-    val rows = ledger.txs.filter { it.status != Status.IGNORED }.sortedBy { it.time }.map { tx ->
+    val rows = ledger.txs.filter { it.status != Status.IGNORED && !(it.isPlanned && it.status == Status.DUPLICATE) }.sortedBy { it.time }.map { tx ->
         listOf(
             Instant.ofEpochMilli(tx.time).atZone(zone).format(date),
             text(tx.payee),

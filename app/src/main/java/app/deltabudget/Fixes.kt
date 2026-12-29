@@ -1,0 +1,119 @@
+package app.deltabudget
+
+import java.time.LocalDate
+import java.time.YearMonth
+import kotlin.math.abs
+
+// What the user can do when the app has got a recurring payment wrong. It always goes before what the app thinks.
+
+/** In [Settings.belongs]: not any of them. */
+const val NONE = 0L
+
+private fun Settings.with(r: Recurring) = copy(recurring = recurring.map { if (it.id == r.id) r else it })
+
+/** [tx] is [r], whatever it is called and costs. Later ones to the same shop are recognised by themselves. */
+fun Settings.linking(r: Recurring, tx: Tx, ledger: Ledger, guessed: Boolean = false): Settings {
+    val categorizer = Categorizer(this, ledger)
+    val shop = categorizer.shop(tx)
+    val own = paymentsOf(this, ledger, categorizer)[r.id].orEmpty()
+    val new = when {
+        shop == null || r.isFrom(shop) -> r
+        own.all { it.isPlanned } -> r.recognised(tx, shop).let { if (own.isEmpty()) it else it.copy(day = r.day, settled = r.settled, amount = r.amount) }
+        // Every payment there would be this one.
+        r.varies -> r
+        else -> r.copy(shops = r.shops + shop)
+    }
+    return with(new.copy(guessed = guessed, notShops = new.notShops - setOfNotNull(shop))).copy(belongs = belongs + (tx.id to r.id))
+}
+
+/** [tx] is not [r]. If that is how the app knew the shop, it forgets it. */
+fun Settings.unlinking(r: Recurring, tx: Tx, ledger: Ledger): Settings {
+    val categorizer = Categorizer(this, ledger)
+    val shop = categorizer.shop(tx)
+    val name = Shops.key(r.name)
+    val others = paymentsOf(this, ledger, categorizer)[r.id].orEmpty().any { it.id != tx.id && !it.isPlanned && categorizer.shop(it) == shop }
+    val new = when {
+        shop == null || others || shop == name || !r.isFrom(shop) -> r
+        shop == r.shop -> r.copy(shop = r.shops.firstOrNull { it != shop } ?: name, shops = r.shops - shop, notShops = r.notShops + shop)
+        else -> r.copy(shops = r.shops - shop, notShops = r.notShops + shop)
+    }
+    return with(new.copy(guessed = false)).copy(belongs = belongs + (tx.id to NONE))
+}
+
+/** The app asked whether [tx] was [r], and it was not. */
+fun Settings.declining(r: Recurring, tx: Tx, shop: String): Settings =
+    if (r.isFrom(shop)) copy(belongs = belongs + (tx.id to NONE)) else with(r.copy(notShops = r.notShops + shop))
+
+/**
+ * What the user has made of it in the form. [day] is null if the next one has not been chosen, and [price] if it has
+ * not been changed. [last] is its latest payment.
+ */
+fun Recurring.changedTo(name: String, price: Long?, every: Period, day: Long?, varies: Boolean, auto: Boolean, last: Tx?): Recurring = copy(
+    name = name.trim(), varies = varies, auto = auto,
+    // Until a payment has come, the name is all there is to recognise it by.
+    shop = if (last == null || last.isPlanned && shop == Shops.key(this.name)) Shops.key(name) else shop,
+).moved(every, day, last).let { if (price != null) it.costing(price, last) else it }
+
+/** The user has changed [r], or added it. What it has been paid with so far stays, however different it is from now on. */
+fun Settings.editing(r: Recurring, ledger: Ledger, today: LocalDate): Settings {
+    val own = paymentsOf(this, ledger, Categorizer(this, ledger))[r.id].orEmpty().filter { !it.isPlanned }
+    return withRecurring(r, today).copy(belongs = belongs + own.associate { it.id to r.id })
+}
+
+/** [day] is not paid, such as a month without a fee. What was set aside for it is given back. */
+fun Settings.skipping(r: Recurring, day: LocalDate) = with(r.copy(skipped = r.skipped + day.toEpochDay()))
+
+fun Settings.unskipping(r: Recurring, day: LocalDate) = with(r.copy(skipped = r.skipped - day.toEpochDay()))
+
+/** What [due] could have been paid with, the most likely first: about the right price, around the time. */
+fun choices(due: Due, ledger: Ledger): List<Tx> {
+    val own = due.payments.map { it.id }.toSet()
+    fun difference(tx: Tx) = abs(tx.amount - due.amount)
+    fun isLikely(tx: Tx) = difference(tx) * 2 <= due.amount && abs(tx.time.toDate().toEpochDay() - due.next.toEpochDay()) <= NEAR_DAYS
+    return ledger.txs.filter { Ledger.isPurchase(it) && !it.isPlanned && it.id !in own }
+        .sortedWith(compareBy<Tx> { !isLikely(it) }.thenBy { if (isLikely(it)) difference(it) else 0 }.thenByDescending { it.time })
+}
+
+/** The first month whose budget is still to cover [due]. */
+private fun Settings.nextMonth(due: Due, today: LocalDate): YearMonth {
+    val month = monthOf(today)
+    val isPaid = due.payments.any { monthOf(due.days[it.id] ?: it.time.toDate()) >= month }
+    // The month of the start has only part of its budget.
+    return if (isPaid || startDay > firstDay(month).toEpochDay()) month.plusMonths(1) else month
+}
+
+/** Changes the budget by [amount] from [month] on. */
+private fun Settings.changing(month: YearMonth, amount: Long): Settings {
+    val from = budgets + ("$month" to budgetFor(month))
+    return copy(budgets = from.mapValues { (m, budget) -> if (m >= "$month") maxOf(0, budget + amount) else budget })
+}
+
+/** Stops following [due]. With [lower] the budget no longer has room for it. */
+fun Settings.removing(due: Due, today: LocalDate, lower: Boolean): Settings {
+    val s = copy(recurring = recurring.filter { it.id != due.of.id }, notRecurring = if (due.isLost) notRecurring else notRecurring + due.of.shop)
+    return if (lower && due.of.raised > 0) s.changing(nextMonth(due, today), -due.of.raised) else s
+}
+
+/** How much more [due] takes of a month than the budget was raised by for it. Zero if it was not, or varies anyway. */
+val Due.outgrown: Long get() = if (of.raised == 0L || of.varies || !counts || isLost) 0 else perYear / 12 - of.raised
+
+/** Changes the budget by what [due] has gone up or down, so that there is as much for the rest as before. */
+fun Settings.adjusting(due: Due, today: LocalDate): Settings =
+    changing(nextMonth(due, today), due.outgrown).with(due.of.copy(raised = due.of.raised + due.outgrown))
+
+/** What can be stored or restored but not worked with is left out or put right, so that the app always opens. */
+fun Settings.repaired(): Settings = copy(
+    recurring = recurring.filter { it.amount in 1..MAX_AMOUNT && it.id != NONE }.distinctBy { it.id }.map { r ->
+        r.copy(
+            every = r.every.copy(times = r.every.times.coerceIn(1, MAX_TIMES)),
+            day = r.day.coerceIn(0, LAST_DAY),
+            since = r.since.takeIf { runCatching { YearMonth.parse(it) }.isSuccess }.orEmpty(),
+            price = r.price?.takeIf { it in 1..MAX_AMOUNT },
+            raised = r.raised.coerceIn(0, MAX_AMOUNT),
+        )
+    },
+)
+
+const val MAX_TIMES = 52
+private const val LAST_DAY = 60_000L
+private const val NEAR_DAYS = 45

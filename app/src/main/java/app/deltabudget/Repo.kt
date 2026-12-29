@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.util.Log
 import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,15 +35,85 @@ class Repo(private val context: Context) {
     val settings: StateFlow<Settings> = _settings.asStateFlow()
 
     private fun loadSettings(): Settings =
-        prefs.getString("json", null)?.let { json.decodeFromString<Settings>(it) }
+        prefs.getString("json", null)?.let { json.decodeFromString<Settings>(it).repaired() }
             ?: Settings(startDay = LocalDate.now().toEpochDay()).also(::save)
 
     private fun save(s: Settings) = prefs.edit { putString("json", json.encodeToString(s)) }
 
     fun update(change: (Settings) -> Settings) {
-        _settings.value = change(_settings.value).also(::save)
+        _settings.value = change(_settings.value).repaired().also(::save)
+        refresh()
+    }
+
+    /** Also adds what is due today; see [Plan]. */
+    fun refresh() {
+        // Whatever goes wrong here must not keep the app from opening, or notifications from being recorded.
+        runCatching { catchUp(LocalDate.now()) }.onFailure { Log.e("Repo", "Recurring payments are not up to date", it) }
         Surfaces.refresh(context)
     }
+
+    /** What [catchUp] last left everything as. */
+    private var caughtUp: Triple<Settings, Ledger, LocalDate>? = null
+
+    private fun catchUp(today: LocalDate) {
+        if (caughtUp?.let { (s, l, day) -> s === settings.value && l === ledger.value && day == today } == true) return
+        // What is added can make it clear what another payment is.
+        repeat(PLANS) {
+            val plan = plan(settings.value, ledger.value, today)
+            if (!plan.isEmpty) {
+                db.apply(plan)
+                _ledger.value = Ledger(db.all())
+            }
+            if (plan.settings != settings.value) _settings.value = plan.settings.also(::save) else if (plan.isEmpty) {
+                caughtUp = Triple(settings.value, ledger.value, today)
+                return
+            }
+        }
+    }
+
+    /** Something the user does about recurring payments, with the chance to regret it. */
+    private fun fix(text: String, change: (Settings) -> Settings, onUndo: () -> Unit = {}) {
+        val before = settings.value
+        update(change)
+        changes.tryEmit(
+            Change(text, 0, {
+                onUndo()
+                _ledger.value = Ledger(db.all())
+                update { it.copy(recurring = before.recurring, belongs = before.belongs, budgets = before.budgets, notRecurring = before.notRecurring) }
+            }),
+        )
+    }
+
+    /** Adds [r], or changes it. See [editing]. */
+    fun editRecurring(r: Recurring, today: LocalDate) = update { it.editing(r, ledger.value, today) }
+
+    /** See [linking]. */
+    fun link(r: Recurring, tx: Tx) = fix("${tx.payee} is ${r.name}", { it.linking(r, tx, ledger.value) })
+
+    /** See [unlinking]. One the app has added is removed instead. */
+    fun unlink(r: Recurring, tx: Tx) =
+        if (tx.isPlanned) remove(tx) else fix("${tx.payee} is not ${r.name}", { it.unlinking(r, tx, ledger.value) })
+
+    fun decline(r: Recurring, tx: Tx, shop: String) = update { it.declining(r, tx, shop) }
+
+    fun skip(due: Due) = fix("${due.of.name} is skipped once", { it.skipping(due.of, due.next) })
+
+    fun unskip(r: Recurring, day: LocalDate) {
+        txs.filter { it.plannedFor == r.id && it.plannedDay == day && it.status == Status.IGNORED }.forEach { db.setStatus(it.id, Status.COUNTED) }
+        _ledger.value = Ledger(db.all())
+        update { it.unskipping(r, day) }
+    }
+
+    /** The next time of [due] is paid, without a notification. */
+    fun pay(due: Due, today: LocalDate) {
+        val time = if (due.next < today) due.next.startMillis() else System.currentTimeMillis()
+        val id = db.insert(settings.value.planned(due, due.next, time, "Added by you"))
+        _ledger.value = Ledger(db.all())
+        fix("${due.of.name} is paid", { it }) { db.delete(id) }
+    }
+
+    /** See [adjusting]. */
+    fun adjustBudget(due: Due, today: LocalDate) = fix("The budget is changed", { it.adjusting(due, today) })
 
     fun onNotification(note: Note) {
         if (note.pkg !in settings.value.sources || note.text.isBlank()) return
@@ -102,6 +173,50 @@ class Repo(private val context: Context) {
         changes.tryEmit(Change("${tx.payee} is removed", tx.id, { txs.find { it.id == tx.id }?.let { edit(it.copy(status = tx.status)) } }))
     }
 
+    /** See [removing]. */
+    fun removeRecurring(due: Due, today: LocalDate, lower: Boolean) = fix("${due.of.name} is removed", { it.removing(due, today, lower) })
+
+    /** Does what the user has answered, all at once. */
+    fun finish(setup: Setup, today: LocalDate) {
+        val before = settings.value
+        val isNew = setup.items.map { it.id }.toSet() - before.recurring.map { it.id }.toSet()
+        val done = setup.applied(before, ledger.value, today)
+        done.counted.forEach { db.setStatus(it.id, Status.COUNTED) }
+        _ledger.value = Ledger(db.all())
+        update { done.settings }
+        val count = setup.items.size
+        changes.tryEmit(
+            Change(if (count == 1) "${setup.items[0].name} is added" else "$count recurring payments are added", 0, {
+                done.counted.forEach { db.setStatus(it.id, Status.EXCLUDED) }
+                _ledger.value = Ledger(db.all())
+                txs.filter { it.plannedFor in isNew }.forEach { db.delete(it.id) }
+                _ledger.value = Ledger(db.all())
+                update {
+                    it.copy(budgets = before.budgets, rules = before.rules, recurring = before.recurring, belongs = before.belongs, notRecurring = before.notRecurring, recurringAsked = before.recurringAsked)
+                }
+            }),
+        )
+    }
+
+    /** Takes [due] into the budget from this month on; see [Settings.including]. */
+    fun includeRecurring(due: Due, today: LocalDate) {
+        val before = settings.value
+        val month = before.monthOf(today)
+        // Those that do not come once in every full month need more working out.
+        if (due.of.every != Period.MONTH || before.startDay > before.firstDay(month).toEpochDay()) return finish(Setup(listOf(due.of), makeRoom = true), today)
+        val paid = due.payments.filter { it.status == Status.EXCLUDED && before.monthOf(it.time.toDate()) >= month }
+        paid.forEach { db.setStatus(it.id, Status.COUNTED) }
+        _ledger.value = Ledger(db.all())
+        update { it.including(due, month) }
+        changes.tryEmit(
+            Change("${due.of.name} is in the budget", 0, {
+                paid.forEach { db.setStatus(it.id, Status.EXCLUDED) }
+                _ledger.value = Ledger(db.all())
+                update { it.copy(budgets = before.budgets, rules = before.rules, recurring = before.recurring) }
+            }),
+        )
+    }
+
     /** Says what money received was for; null if it was not for a purchase. */
     fun link(tx: Tx, purchase: Tx?) {
         val counts = when {
@@ -134,7 +249,7 @@ class Repo(private val context: Context) {
                     }
                 }
         }
-        Surfaces.refresh(context)
+        refresh()
     }
 
     fun backup() = Backup(Backup.FORMAT, settings.value, txs)
@@ -227,7 +342,7 @@ class Repo(private val context: Context) {
 
     private fun reload() {
         _ledger.value = Ledger(db.all())
-        Surfaces.refresh(context)
+        refresh()
     }
 
     fun snapshot(now: Long = System.currentTimeMillis()) = snapshot(settings.value, ledger.value, now)
@@ -244,6 +359,7 @@ private const val ANSWER_MS = 5 * 60_000L
 /** [more] is what else can be done, and what to call it. */
 class Change(val text: String, val tx: Long, val undo: () -> Unit, val more: Pair<String, () -> Unit>? = null)
 
+private const val PLANS = 4
 private const val NOTES_KEPT = 200
 private const val NOTE_DAYS = 45
 
@@ -365,6 +481,21 @@ private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", nu
         try {
             delete("tx", null, null)
             txs.forEach { insertOrThrow("tx", null, values(it).apply { put("id", it.id) }) }
+            setTransactionSuccessful()
+        } finally {
+            endTransaction()
+        }
+    }
+
+    fun delete(id: Long) = writableDatabase.delete("tx", "id = ?", arrayOf("$id"))
+
+    /** All or nothing. */
+    fun apply(plan: Plan) = writableDatabase.run {
+        beginTransaction()
+        try {
+            plan.removed.forEach { delete(it.id) }
+            plan.changed.forEach(::update)
+            plan.new.forEach(::insert)
             setTransactionSuccessful()
         } finally {
             endTransaction()

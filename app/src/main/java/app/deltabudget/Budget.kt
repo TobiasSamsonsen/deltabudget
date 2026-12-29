@@ -20,24 +20,29 @@ const val BAR_DAYS = 3
 data class Snapshot(
     val month: YearMonth,
     val monthBudget: Long,
-    /** Budget released so far. */
+    /** Budget released so far, for everything but what is [setAside]. */
     val allowance: Long,
     /** Payments minus the money that came back. */
     val spent: Long,
+    /** Without what was set aside for it, as it does not move the delta. */
     val spentToday: Long,
     val perDay: Long,
     val mode: Mode,
     /** What the months before left behind; negative when they were overspent. */
     val carried: Long = 0,
+    /** Kept for recurring payments, paid or not; see [Bills]. */
+    val setAside: Long = 0,
+    /** What of [spent] was paid from what is [setAside]. */
+    val covered: Long = 0,
 ) {
     /** The month on its own. */
-    val result get() = allowance - spent
+    val result get() = allowance + covered - spent
 
     val delta get() = result + carried
 
     /** -1..1, the position of the delta bar. */
     val barFraction: Float
-        get() = if (perDay == 0L) 0f else (delta.toFloat() / (perDay * BAR_DAYS)).coerceIn(-1f, 1f)
+        get() = if (perDay == 0L) (if (setAside > 0) delta.compareTo(0).toFloat() else 0f) else (delta.toFloat() / (perDay * BAR_DAYS)).coerceIn(-1f, 1f)
 
     /** How long until the delta is back at zero without spending anything; null when it already is. */
     val recovery: String?
@@ -67,8 +72,8 @@ fun snapshot(
     return own.copy(carried = carried)
 }
 
-/** The budget [month] has released by [now]. */
-private fun allowance(settings: Settings, now: Long, month: YearMonth, zone: ZoneId): Long {
+/** The budget [month] has released by [now], if nothing is set aside. */
+private fun released(settings: Settings, now: Long, month: YearMonth, zone: ZoneId): Long {
     val budget = settings.budgetFor(month)
     val days = settings.daysIn(month)
     val monthStart = settings.firstDay(month)
@@ -88,31 +93,59 @@ private fun allowance(settings: Settings, now: Long, month: YearMonth, zone: Zon
     }
 }
 
+/** All that [month] releases. Less than its budget if the app was installed during it. */
+internal fun total(settings: Settings, month: YearMonth, zone: ZoneId) =
+    released(settings, settings.firstDay(month.plusMonths(1)).startMillis(zone), month, zone)
+
+/** [a] · [b] / [c], also when the product is too large for a Long. */
+internal fun scaled(a: Long, b: Long, c: Long, rounding: Long = 0): Long =
+    if (abs(a) < Int.MAX_VALUE && abs(b) < Int.MAX_VALUE) (a * b + rounding) / c
+    else ((a.toBigInteger() * b.toBigInteger() + rounding.toBigInteger()) / c.toBigInteger()).toLong()
+
+/** What is left of [amount], a part of [total], when what is [aside] is taken evenly off all of it. [amount] is rounded down already. */
+private fun without(aside: Long, amount: Long, total: Long) = if (total == 0L) amount else scaled(amount, total - aside, total, total / 2)
+
 private fun monthAlone(settings: Settings, ledger: Ledger, now: Long, month: YearMonth, zone: ZoneId): Snapshot {
     val budget = settings.budgetFor(month)
+    val bills = bills(settings, ledger, now.toDate(zone), zone)
+    val total = total(settings, month, zone)
+    val aside = bills.of(month)
     val window = settings.window(month, zone)
-    val counted = ledger.counted.filter { ledger.time(it) in window }
+    val counted = ledger.counted.filter { bills.time(it) in window }
     val today = now.toDate(zone)
     return Snapshot(
         month = month,
         monthBudget = budget,
-        allowance = allowance(settings, now, month, zone),
+        allowance = without(aside.total, released(settings, now, month, zone), total),
         spent = counted.sumOf(Tx::net),
-        spentToday = counted.filter { ledger.time(it).toDate(zone) == today }.sumOf(Tx::net),
-        perDay = budget / settings.daysIn(month),
+        spentToday = counted.filter { bills.time(it).toDate(zone) == today }.sumOf { it.net() - aside.covers(it) },
+        perDay = without(aside.total, budget, total) / settings.daysIn(month),
         mode = settings.mode,
+        setAside = aside.total,
+        covered = counted.sumOf(aside::covers),
     )
 }
 
 /** Where a month stood when [day] ended, or stands now if it has not. */
-data class DayDelta(val day: LocalDate, val delta: Long, val spent: Long)
+data class DayDelta(
+    val day: LocalDate,
+    val delta: Long,
+    /** Without [covered]. */
+    val spent: Long,
+    /** Paid from what was set aside. */
+    val covered: Long = 0,
+)
 
 /** How [month] has gone, day by day, without what was carried over. The last one is its [Snapshot.result]. */
 fun deltas(settings: Settings, ledger: Ledger, now: Long, month: YearMonth, zone: ZoneId = ZoneId.systemDefault()): List<DayDelta> {
     val window = settings.window(month, zone)
     if (window.isEmpty() || now < window.first) return emptyList()
-    val perDay = ledger.counted.filter { ledger.time(it) in window }
-        .groupBy { ledger.time(it).toDate(zone) }.mapValues { (_, txs) -> txs.sumOf(Tx::net) }
+    val bills = bills(settings, ledger, now.toDate(zone), zone)
+    val all = total(settings, month, zone)
+    val aside = bills.of(month)
+    val days = ledger.counted.filter { bills.time(it) in window }.groupBy { bills.time(it).toDate(zone) }
+    val covered = days.mapValues { (_, txs) -> txs.sumOf(aside::covers) }
+    val perDay = days.mapValues { (day, txs) -> txs.sumOf(Tx::net) - covered.getValue(day) }
     val last = minOf(now, window.last).toDate(zone)
     // A payment can have a time ahead of now if the clock was changed. It counts already, so it belongs to the last day.
     val later = perDay.filterKeys { it > last }.values.sum()
@@ -123,7 +156,7 @@ fun deltas(settings: Settings, ledger: Ledger, now: Long, month: YearMonth, zone
         val end = day.plusDays(1).startMillis(zone)
         // At midnight itself, a whole new day has been added in one go.
         val at = minOf(now, if (settings.mode == Mode.DAILY) end - 1 else end)
-        DayDelta(day, allowance(settings, at, month, zone) - total, spent)
+        DayDelta(day, without(aside.total, released(settings, at, month, zone), all) - total, spent, covered[day] ?: 0)
     }.toList()
 }
 
@@ -161,11 +194,17 @@ fun money(amount: Long, sign: Boolean = false, ore: Boolean = false): String {
 fun parseMoney(input: String): Long? {
     val s = input.lowercase().removeSuffix("kr").filterNot { it.isWhitespace() || it == '\u00A0' || it == '\u202F' }
     if (!Regex("""\d{1,9}([.,]\d{3})*([.,]\d{1,2})?""").matches(s)) return null
-    return toOre(s)
+    if (s.count(Char::isDigit) > 13) return null
+    return toOre(s).takeIf { it in 0..MAX_AMOUNT }
 }
+
+/** A thousand million kroner. More than that is not an amount. */
+internal const val MAX_AMOUNT = 100_000_000_000L
 
 internal fun toOre(number: String): Long {
     val decimals = Regex("""[.,](\d{1,2})$""").find(number)
     val whole = number.substring(0, decimals?.range?.first ?: number.length).filter(Char::isDigit)
+    // Too long to be an amount, such as a number in a message.
+    if (whole.length > 13) return 0
     return whole.toLong() * 100 + (decimals?.groupValues?.get(1)?.padEnd(2, '0')?.toLong() ?: 0)
 }

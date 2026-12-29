@@ -43,6 +43,7 @@ import app.deltabudget.R
 import app.deltabudget.Settings
 import app.deltabudget.Status
 import app.deltabudget.Tx
+import app.deltabudget.isPlanned
 import app.deltabudget.money
 import app.deltabudget.toDate
 import java.time.Instant
@@ -169,7 +170,7 @@ fun TxRow(tx: Tx, ledger: Ledger, onClick: (Tx) -> Unit, showDay: Boolean = fals
                 contentAlignment = Alignment.Center,
             ) { Text(categorizing.of.emoji(tx), style = MaterialTheme.typography.titleLarge) }
         },
-        supportingContent = { Text((listOf(if (showDay) tx.time.date().title() else tx.time.clock(), tx.sourceName) + notes).joinToString(" · ")) },
+        supportingContent = { Text((listOfNotNull(if (showDay) tx.time.date().title() else if (tx.isPlanned) null else tx.time.clock(), tx.sourceName) + notes).joinToString(" · ")) },
         trailingContent = {
             Text(
                 (if (tx.incoming) "+" else "") + money(part?.let(::abs) ?: if (tx.incoming) tx.amount else ledger.cost(tx), ore = true),

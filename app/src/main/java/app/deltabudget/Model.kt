@@ -207,6 +207,15 @@ data class Settings(
     val lastBackup: Long = 0,
     /** The day, as an epoch day, the reminder to back up was put away on. */
     val backupAskedAway: Long = 0,
+    val recurring: List<Recurring> = emptyList(),
+    /** Whether the user has gone through setting up [recurring], or put it away. */
+    val recurringAsked: Boolean = false,
+    /** Whether the budget makes room for [recurring] ahead of time; see [Bills]. */
+    val setAside: Boolean = true,
+    /** Shops the user has said are not recurring, so that they are not suggested again. */
+    val notRecurring: Set<String> = emptySet(),
+    /** Payments the user has said which [recurring] they are, by id, or [NONE]. Also those that took the place of a planned one. */
+    val belongs: Map<Long, Long> = emptyMap(),
 ) {
     fun budgetFor(month: YearMonth): Long =
         budgets.filterKeys { it <= month.toString() }.maxByOrNull { it.key }?.value

@@ -36,6 +36,7 @@ import app.deltabudget.Snapshot
 import app.deltabudget.Status
 import app.deltabudget.Tx
 import app.deltabudget.deltas
+import app.deltabudget.isPlanned
 import app.deltabudget.mentions
 import app.deltabudget.money
 import app.deltabudget.shopTotals
@@ -63,7 +64,7 @@ fun HistoryScreen(
     val scale = results.maxOf { maxOf(abs(it.result), it.perDay * BAR_DAYS) }
     val words = query.trim()
     val found = remember(words, ledger) {
-        ledger.txs.filter { it.status != Status.IGNORED && it.mentions(words) }
+        ledger.txs.filter { it.status != Status.IGNORED && !(it.isPlanned && it.status == Status.DUPLICATE) && it.mentions(words) }
     }
     LazyColumn(modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item("search") {
@@ -101,7 +102,7 @@ private fun MonthSummary(title: String?, s: Snapshot, current: Boolean, modifier
             Text(money(s.result, sign = true), style = MaterialTheme.typography.titleMedium, color = deltaColor(s.result))
         }
         // A finished month is measured against what it released, which is less than the budget in the first one.
-        val total = if (current) s.monthBudget else s.allowance
+        val total = if (current) s.monthBudget else s.allowance + s.setAside
         chart()
         Text(
             "${money(s.spent)} of ${money(total)}" + (if (current) " so far" else "") +

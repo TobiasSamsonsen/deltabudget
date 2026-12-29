@@ -16,6 +16,17 @@ behind your budget you are, in a permanent notification and a widget.
   you want one. Categories can be renamed, added and merged.
 - Split a payment by typing the part that was for something else (45+39,90) and tapping its category. The rest
   stays. This also works from the notification, without opening the app.
+- Recurring payments: what subscriptions and bills cost, when they come, what is still to come this month and what
+  is left after them. Tells about new prices and ones that have stopped. Mark a payment as repeating, add one by hand,
+  or confirm those the app has noticed.
+- A setup that asks one thing at a time: rent, what the app has found, other bills, and whether the budget is meant to
+  cover them. Nothing has to have been paid yet: what you type in is added on its day, and a notification about it
+  takes its place, after asking if it is not clear.
+- Everything about it can be put right: say that a payment is or is not the one, mark it as paid, skip it once, or
+  change the price. What you say goes before what the app thinks, and most of it can be undone.
+- Any period works, such as every two weeks or every year. For long ones a little is set aside each month.
+- The budget sets recurring payments aside from the start of the month, so that rent or a bill does not make the
+  delta fall when it comes. Only a price that differs from what was expected does. Can be turned off.
 - What is left of a month, or overspent, carries over to the next. Months can start on payday.
 - The balance in Bulder's messages is used to find payments there was no notification about.
 - Add payments by hand, also for earlier days, and correct them later. Removing a payment can be undone.
@@ -79,6 +90,11 @@ as `key.b64` and `cert.b64`. Then run this, giving the password of the entry whe
 | `Ledger.kt` | Paybacks, sharing, search and totals per shop |
 | `Categories.kt` | The categories, and which shops belong in them |
 | `Spending.kt` | What the money went to, splitting and comparing |
+| `Recurring.kt` | Rent, bills and subscriptions: when they come and which payments are theirs |
+| `SetAside.kt` | Makes room for them in the budget |
+| `Setup.kt` | What the answers in the setup lead to |
+| `Fixes.kt` | What the user can put right about recurring payments, which goes before what the app thinks |
+| `Planned.kt` | Payments that are added on their day without a notification |
 | `Gaps.kt` | Missed payments, from the balance |
 | `Backup.kt` | Backup and spreadsheet formats |
 | `PaymentListener.kt` | Receives the notifications |

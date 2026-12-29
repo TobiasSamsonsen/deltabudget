@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        Surfaces.refresh(this)
+        repo.refresh()
     }
 }
 
@@ -114,6 +114,9 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
     var spendingMonth by rememberSaveable { mutableStateOf<String?>(null) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var sorting by rememberSaveable { mutableStateOf(false) }
+    var recurring by rememberSaveable { mutableStateOf(false) }
+    // The step the setup of recurring payments was started from.
+    var setup by rememberSaveable { mutableStateOf<Step?>(null) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var choosingGraph by rememberSaveable { mutableStateOf(false) }
     var fillGap by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -141,11 +144,12 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
     val shownMonth = month?.takeIf { tab == Tab.HISTORY }?.let(YearMonth::parse)
     val shownSpending = spendingMonth?.let(YearMonth::parse) ?: settings.monthOf(now.date())
     // Screens on top of a tab, which the arrow and the back gesture both close.
-    val isDeeper = showNotes || editing || shownMonth != null || tab == Tab.SPENDING && (sorting || category != null)
+    val isDeeper = showNotes || editing || shownMonth != null || tab == Tab.SPENDING && (sorting || recurring || category != null)
     fun close() = when {
         showNotes -> showNotes = false
         editing -> editing = false
         tab == Tab.SPENDING && sorting -> sorting = false
+        tab == Tab.SPENDING && recurring -> recurring = false
         tab == Tab.SPENDING -> category = null
         else -> month = null
     }
@@ -157,6 +161,11 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
         }
     }
 
+    setup?.let { from ->
+        CompositionLocalProvider(LocalCategorizing provides categorizing) { RecurringSetup(settings, ledger, now, from) { setup = null } }
+        return
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -166,6 +175,7 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
                             showNotes -> "Notifications"
                             editing -> "Categories"
                             tab == Tab.SPENDING && sorting -> "Shops to sort"
+                            tab == Tab.SPENDING && recurring -> "Recurring payments"
                             tab == Tab.SPENDING && category != null -> categorizing.of.name(category)
                             shownMonth != null -> settings.title(shownMonth)
                             tab == Tab.BUDGET -> settings.title(settings.monthOf(now.date()))
@@ -198,6 +208,7 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
                             category = null
                             showNotes = false
                             sorting = false
+                            recurring = false
                             editing = false
                             tab = it
                         },
@@ -219,11 +230,12 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
             showNotes -> NotificationsScreen(settings, ledger, now, rulesFirst, modifier)
             editing -> CategoriesScreen(settings, settings.monthOf(now.date()), modifier)
             tab == Tab.SPENDING && sorting -> SortScreen(modifier)
+            tab == Tab.SPENDING && recurring -> RecurringScreen(settings, ledger, now, { setup = it }, modifier)
             tab == Tab.SPENDING && category != null -> CategoryScreen(
                 settings, ledger, now, shownSpending, category?.ifEmpty { null }, { openTx = it.id }, modifier,
             )
             tab == Tab.SPENDING -> SpendingScreen(
-                settings, ledger, now, shownSpending, { spendingMonth = it.toString() }, { category = it.orEmpty() }, { sorting = true }, modifier,
+                settings, ledger, now, shownSpending, { spendingMonth = it.toString() }, { category = it.orEmpty() }, { sorting = true }, { recurring = true }, modifier,
             )
             tab == Tab.SETTINGS -> SettingsScreen(settings, snapshot(settings, ledger, now), { rulesFirst = true; showNotes = true }, { editing = true }, modifier)
             shownMonth != null -> MonthScreen(
@@ -233,7 +245,7 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
             tab == Tab.HISTORY -> HistoryScreen(
                 settings, ledger, now, query, { query = it }, { month = it.toString() }, { openTx = it.id }, modifier,
             )
-            else -> HomeScreen(settings, snapshot(settings, ledger, now), ledger, gaps, { openTx = it.id }, { fillGap = it.id }, { spendingMonth = null; category = it; tab = Tab.SPENDING }, modifier)
+            else -> HomeScreen(settings, snapshot(settings, ledger, now), ledger, gaps, { openTx = it.id }, { fillGap = it.id }, { spendingMonth = null; sorting = false; recurring = false; category = it; tab = Tab.SPENDING }, { spendingMonth = null; sorting = false; category = null; recurring = true; tab = Tab.SPENDING }, { setup = Step.WHY }, modifier)
         } }
     }
 
