@@ -16,26 +16,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -45,10 +37,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -110,56 +100,53 @@ fun CategorySheet(tx: Tx, categorizer: Categorizer, onClose: () -> Unit) {
     val amount = parseSum(input.text)
     val fits = amount != null && amount <= left
     val main = categorizer.main(tx)
-    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.spacedBy(16.dp)) {
-                Text(categorizer.name(tx), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(money(tx.amount, ore = true), style = MaterialTheme.typography.titleLarge)
-            }
-            tx.parts.forEach { part ->
-                Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val category = categorizer.current(part.category)
-                    Text("${categorizer[category]?.emoji ?: UNKNOWN}  ${money(part.amount, ore = true)} is ${categorizer.name(category)}", Modifier.weight(1f))
-                    IconButton({ repo.edit(tx.copy(parts = tx.parts - part)) }) {
-                        Icon(painterResource(R.drawable.ic_close), "Put ${money(part.amount, ore = true)} back")
-                    }
+    Sheet(onClose) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
+            Text(categorizer.name(tx), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(money(tx.amount, ore = true), style = MaterialTheme.typography.titleLarge)
+        }
+        tx.parts.forEach { part ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val category = categorizer.current(part.category)
+                Text("${categorizer[category]?.emoji ?: UNKNOWN} ${money(part.amount, ore = true)} is ${categorizer.name(category)}", Modifier.weight(1f))
+                IconButton({ repo.edit(tx.copy(parts = tx.parts - part)) }) {
+                    Icon(painterResource(R.drawable.ic_close), "Put ${money(part.amount, ore = true)} back")
                 }
             }
-            if (!tx.incoming && left > 0) {
-                OutlinedTextField(
-                    input, { input = it }, Modifier.fillMaxWidth(),
-                    label = { Text("Only part of it? Amount") },
-                    suffix = { Text("kr") },
-                    trailingIcon = {
-                        // The number keyboard has no plus.
-                        TextButton({
-                            val text = input.text.trimEnd().removeSuffix("+") + "+"
-                            input = TextFieldValue(text, TextRange(text.length))
-                        }, Modifier.semantics { contentDescription = "Add another price" }, enabled = amount != null) {
-                            Text("+", style = MaterialTheme.typography.titleLarge)
-                        }
-                    },
-                    supportingText = {
-                        Text(
-                            when {
-                                !typed -> "Such as the alcohol among groceries. Use + for several prices."
-                                amount == null -> "Not an amount"
-                                !fits -> "There is only ${money(left, ore = true)} to divide"
-                                else -> "${money(left - amount, ore = true)} stays in ${categorizer.name(main)}"
-                            },
-                        )
-                    },
-                    isError = typed && !fits,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                )
-            }
+        }
+        if (!tx.incoming && left > 0) {
+            OutlinedTextField(
+                input, { input = it }, Modifier.fillMaxWidth(),
+                label = { Text("Only part of it? Amount") },
+                suffix = { Text("kr") },
+                trailingIcon = {
+                    // The number keyboard has no plus.
+                    TextButton({
+                        val text = input.text.trimEnd().removeSuffix("+") + "+"
+                        input = TextFieldValue(text, TextRange(text.length))
+                    }, Modifier.semantics { contentDescription = "Add another price" }, enabled = amount != null) {
+                        Text("+", style = MaterialTheme.typography.titleLarge)
+                    }
+                },
+                supportingText = {
+                    Text(
+                        when {
+                            !typed -> "Such as the alcohol among groceries. Use + for several prices."
+                            amount == null -> "Not an amount"
+                            !fits -> "There is only ${money(left, ore = true)} to divide"
+                            else -> "${money(left - amount, ore = true)} stays in ${categorizer.name(main)}"
+                        },
+                    )
+                },
+                isError = typed && !fits,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 if (typed && fits) "${money(amount!!, ore = true)} was for" else if (tx.parts.isEmpty()) "It was for" else "The other ${money(left, ore = true)} was for",
-                Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium,
             )
             // Always in the same order, so that the hand learns where they are.
             categorizer.settings.categories.chunked(3).forEach { row ->
@@ -191,7 +178,7 @@ private fun Tile(category: Category, selected: Boolean, enabled: Boolean, modifi
     contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .4f),
 ) {
     Column(Modifier.heightIn(min = 64.dp).padding(horizontal = 4.dp, vertical = 8.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-        Text(category.emoji, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge)
+        Emoji(category.emoji)
         // Shrinks rather than breaks a long word when the text is set large.
         Text(
             category.name, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -218,15 +205,8 @@ fun Unsorted.summary() = "${money(total)} · " + if (txs.size == 1) txs[0].time.
 
 /** One question at a time about a shop the app does not know. */
 @Composable
-fun AskCard(shop: Unsorted, onLater: () -> Unit) = Card(
-    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-    colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer),
-) {
-    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
-        Text("What is ${shop.name}?", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(shop.summary(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        QuickChoices(shop, LocalCategorizing.current) { TextButton(onLater) { Text("Not today") } }
-    }
+fun AskCard(shop: Unsorted, onLater: () -> Unit) = QuestionCard("What is ${shop.name}?", shop.summary()) {
+    QuickChoices(shop, LocalCategorizing.current) { TextButton(onLater) { Text("Not now") } }
 }
 
 /** All shops without a category, the most expensive first. */
@@ -246,7 +226,7 @@ fun SortScreen(modifier: Modifier) {
             val shop = shops[it]
             Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
                 Text(shop.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(shop.summary(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Hint(shop.summary())
                 QuickChoices(shop, categorizing)
             }
         }
@@ -265,17 +245,13 @@ fun CategoriesScreen(settings: Settings, month: YearMonth, modifier: Modifier) {
             val c = settings.categories[it]
             ListItem(
                 headlineContent = { Text(c.name) },
-                leadingContent = { Text(c.emoji, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge) },
+                leadingContent = { Emoji(c.emoji) },
                 supportingContent = c.limitFor(month)?.let { limit -> { Text("At most ${money(limit)} a month") } },
                 modifier = Modifier.clickable { editing = c.id },
             )
         }
         item("add") {
-            ListItem(
-                headlineContent = { Text("Add a category") },
-                leadingContent = { Icon(painterResource(R.drawable.ic_add), null) },
-                modifier = Modifier.clickable { editing = "" },
-            )
+            AddRow("Add a category") { editing = "" }
         }
         val rules = settings.shopRules.sortedBy { it.shop }
         item("shops") {
@@ -286,20 +262,20 @@ fun CategoriesScreen(settings: Settings, month: YearMonth, modifier: Modifier) {
             ListItem(
                 headlineContent = { Text(rule.title()) },
                 supportingContent = { Text(categorizer.name(categorizer.current(rule.category))) },
-                trailingContent = { IconButton({ forgetting = rule }) { Icon(painterResource(R.drawable.ic_close), "Forget ${rule.title()}") } },
+                trailingContent = { IconButton({ forgetting = rule }) { Icon(painterResource(R.drawable.ic_close), "Remove ${rule.title()}") } },
             )
         }
     }
     editing?.let { id -> CategoryDialog(settings.categories.find { it.id == id }, settings, month) { editing = null } }
     forgetting?.let { rule ->
         ConfirmRemove(
-            "Forget ${rule.title()}?", "Its payments go back to the category the app finds by itself, if any.",
+            "Remove ${rule.title()}?", "Its payments go back to the category the app finds by itself, if any.",
             { repo.update { it.withShopRule(rule.shop, null) } },
         ) { forgetting = null }
     }
 }
 
-private fun ShopRule.title() = shop.replaceFirstChar(Char::uppercase)
+private fun ShopRule.title() = shop.capital()
 
 @Composable
 private fun CategoryDialog(old: Category?, settings: Settings, month: YearMonth, onClose: () -> Unit) {
@@ -314,31 +290,22 @@ private fun CategoryDialog(old: Category?, settings: Settings, month: YearMonth,
         RemoveCategory(old, settings, onClose)
         return
     }
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text(if (old == null) "Add a category" else "Edit category") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    name, { name = it }, label = { Text("Name") }, singleLine = true, isError = taken,
-                    supportingText = if (taken) ({ Text("There is already one with this name") }) else null,
-                )
-                OutlinedTextField(emoji, { emoji = it.take(12) }, label = { Text("Emoji") }, placeholder = { Text("🏷️") }, singleLine = true)
-                MoneyField(limit, { limit = it }, "Limit per month (optional)", isError = limit.isNotBlank() && amount == null)
-                if (old != null && settings.categories.size > 1) TextButton({ removing = true }) { Text("Remove this category") }
-            }
-        },
-        confirmButton = {
-            TextButton({
-                val base = old ?: Category("c${System.currentTimeMillis()}", "", "")
-                val changed = base.copy(name = name.trim(), emoji = emoji.trim().ifEmpty { "🏷️" })
-                val limited = if (amount == changed.limitFor(month) || amount == 0L && changed.limitFor(month) == null) changed else changed.withLimit(month, amount)
-                repo.update { it.withCategory(limited) }
-                onClose()
-            }, enabled = name.isNotBlank() && !taken && (limit.isBlank() || amount != null)) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClose) { Text("Cancel") } },
-    )
+    fun save() {
+        val base = old ?: Category("c${System.currentTimeMillis()}", "", "")
+        val changed = base.copy(name = name.trim(), emoji = emoji.trim().ifEmpty { "🏷️" })
+        val limited = if (amount == changed.limitFor(month) || amount == 0L && changed.limitFor(month) == null) changed else changed.withLimit(month, amount)
+        repo.update { it.withCategory(limited) }
+        onClose()
+    }
+    Popup(
+        if (old == null) "Add a category" else "Edit the category", if (old == null) "Add" else "Save", ::save, onClose,
+        enabled = name.isNotBlank() && !taken && (limit.isBlank() || amount != null),
+    ) {
+        TextBox(name, { name = it }, "Name", isError = taken, hint = if (taken) "There is already one with this name" else null)
+        TextBox(emoji, { emoji = it.take(12) }, "Emoji", placeholder = "🏷️")
+        MoneyField(limit, { limit = it }, "Limit per month (optional)", isError = limit.isNotBlank() && amount == null)
+        if (old != null && settings.categories.size > 1) TextButton({ removing = true }) { Text("Remove the category") }
+    }
 }
 
 /** Choosing where the payments go is also what confirms it. */
@@ -349,30 +316,11 @@ private fun RemoveCategory(old: Category, settings: Settings, onClose: () -> Uni
         repo.update { it.withoutCategory(old.id, into) }
         onClose()
     }
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("Remove ${old.name} and move its payments to") },
-        text = {
-            LazyColumn {
-                val others = settings.categories - old
-                items(others.size) {
-                    ListItem(
-                        headlineContent = { Text("${others[it].emoji}  ${others[it].name}") },
-                        colors = ListItemDefaults.colors(Color.Transparent),
-                        modifier = Modifier.clickable { move(others[it].id) },
-                    )
-                }
-                item {
-                    ListItem(
-                        headlineContent = { Text("$UNKNOWN  Uncategorised") },
-                        colors = ListItemDefaults.colors(Color.Transparent),
-                        modifier = Modifier.clickable { move(null) },
-                    )
-                }
-            }
-        },
-        confirmButton = { TextButton(onClose) { Text("Cancel") } },
-    )
+    val others = settings.categories - old
+    ListPopup("Remove ${old.name}?", onClose, text = "Choose where its payments are to go.") {
+        items(others.size) { ChooseRow(others[it].name, emoji = others[it].emoji) { move(others[it].id) } }
+        item { ChooseRow("Uncategorised", emoji = UNKNOWN) { move(null) } }
+    }
 }
 
 @Composable
@@ -385,22 +333,9 @@ fun LimitDialog(category: Category, month: YearMonth, title: String, onClose: ()
         repo.update { it.withCategory(category.withLimit(month, limit)) }
         onClose()
     }
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("Limit for ${category.name}") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Applies from $title. It only shows how you are doing, and does not change your budget.")
-                MoneyField(input, { input = it }, "Limit per month", isError = input.isNotBlank() && amount == null)
-            }
-        },
-        confirmButton = { TextButton({ save(amount) }, enabled = amount != null) { Text("Save") } },
-        dismissButton = {
-            if (old != null) TextButton({ save(null) }) { Text("Remove limit") }
-            TextButton(onClose) { Text("Cancel") }
-        },
-    )
+    Popup("Limit for ${category.name}", "Save", { save(amount) }, onClose, enabled = amount != null) {
+        Text("Applies from $title. It only shows how you are doing, and does not change your budget.")
+        MoneyField(input, { input = it }, "Limit per month")
+        if (old != null) TextButton({ save(null) }) { Text("Remove the limit") }
+    }
 }
-
-/** For an amount field that has its own "kr". */
-internal fun plainMoney(amount: Long) = money(amount, ore = true).removeSuffix("\u00A0kr")

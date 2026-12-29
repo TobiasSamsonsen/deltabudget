@@ -1,24 +1,17 @@
 package app.deltabudget.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -31,8 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.deltabudget.Breakdown
@@ -115,15 +108,13 @@ fun SpendingScreen(
             }
         }
         if (unsorted > 0) item("sort") {
-            Card(onSort, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(if (unsorted == 1) "1 shop needs a category" else "$unsorted shops need a category", style = MaterialTheme.typography.titleMedium)
-                    Text("One tap sorts all payments to a shop", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+            InfoCard(onSort) {
+                Text(if (unsorted == 1) "1 shop needs a category" else "$unsorted shops need a category", style = MaterialTheme.typography.titleMedium)
+                Hint("One tap sorts all payments to a shop")
             }
         }
         if (month == current) item("recurring") { RecurringCard(settings, ledger, now, onRecurring) }
-        if (rows.isEmpty() && m.spending.received.isEmpty()) item("none") { Heading("Nothing spent", "There are no payments that count this month.") }
+        if (rows.isEmpty() && m.spending.received.isEmpty()) item("none") { Heading("No payments", "There are none that count this month.") }
         items(rows.size, { "c${rows[it].id}" }) {
             val row = rows[it]
             val limit = categorizer[row.id]?.limitFor(month)
@@ -152,19 +143,19 @@ private fun CategoryRow(emoji: String, name: String, total: Long, fraction: Floa
     horizontalArrangement = Arrangement.spacedBy(16.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    Text(emoji, Modifier.widthIn(min = 32.dp).clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge)
+    Emoji(emoji, Modifier.widthIn(min = 32.dp))
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Text(money(total), style = MaterialTheme.typography.titleMedium)
         }
         if (fraction != null && fraction > 0) {
-            Box(Modifier.fillMaxWidth(fraction.coerceIn(.01f, 1f)).height(8.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(0.dp, 4.dp, 4.dp, 0.dp)))
+            ShareBar(fraction)
         }
         if (text.isNotEmpty()) {
             Text(
                 text, style = MaterialTheme.typography.bodyMedium,
-                color = if (isOver) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (isOver) deltaColor(-1) else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -186,9 +177,8 @@ fun CategoryScreen(settings: Settings, ledger: Ledger, now: Long, month: YearMon
                 Text(money(total.total), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
                 if (limit != null) {
                     val isOver = total.total > limit
-                    val color = if (isOver) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                    LinearProgressIndicator({ (total.total.toFloat() / limit).coerceIn(0f, 1f) }, Modifier.fillMaxWidth(), color, drawStopIndicator = {})
-                    Text(limitText(total.total, limit), color = if (isOver) color else MaterialTheme.colorScheme.onSurface)
+                    UsedBar(total.total.toFloat() / limit, if (isOver) colorResource(R.color.negative) else MaterialTheme.colorScheme.primary)
+                    Text(limitText(total.total, limit), color = if (isOver) deltaColor(-1) else MaterialTheme.colorScheme.onSurface)
                 }
                 m.compare(id, total.total)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 if (category != null) OutlinedButton({ limiting = true }) { Text(if (limit == null) "Set a limit" else "Change the limit") }
@@ -197,14 +187,11 @@ fun CategoryScreen(settings: Settings, ledger: Ledger, now: Long, month: YearMon
         val days = total.entries.sortedByDescending { it.tx.time }.groupBy { it.tx.time.date() }
         days.forEach { (day, entries) ->
             item("day$day") {
-                Text(
-                    day.title(), Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp), MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.titleSmall,
-                )
+                DayHeading(day.title(), money(entries.sumOf { it.amount }))
             }
             items(entries.size, { "tx${entries[it].tx.id}" }) { TxRow(entries[it].tx, ledger, onOpen, part = entries[it].amount) }
         }
-        if (days.isEmpty()) item("none") { ListItem({ Text("No payments this month") }) }
+        if (days.isEmpty()) item("none") { Heading("No payments", "There are none in this category this month.") }
     }
     if (limiting && category != null) LimitDialog(category, month, settings.title(month)) { limiting = false }
 }

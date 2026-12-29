@@ -4,30 +4,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.deltabudget.BAR_DAYS
 import app.deltabudget.Ledger
@@ -90,15 +77,9 @@ fun HistoryScreen(
         if (words.isEmpty()) {
             items(months.size, { months[it].toString() }) {
                 val month = months[it]
-                Card(
-                    { onMonth(month) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    // The usual colour is that of the empty part of the bar.
-                    colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer),
-                ) {
-                    val s = results[it]
-                    MonthSummary(settings.title(month), s, month == current, Modifier.padding(16.dp)) {
-                        DeltaBar(if (scale == 0L) 0f else s.result.toFloat() / scale)
-                    }
+                val s = results[it]
+                InfoCard({ onMonth(month) }) {
+                    MonthSummary(settings.title(month), s, month == current) { DeltaBar(if (scale == 0L) 0f else s.result.toFloat() / scale) }
                 }
             }
         } else {
@@ -112,7 +93,7 @@ fun HistoryScreen(
 }
 
 @Composable
-private fun MonthSummary(title: String?, s: Snapshot, current: Boolean, modifier: Modifier, chart: @Composable () -> Unit) =
+private fun MonthSummary(title: String?, s: Snapshot, current: Boolean, modifier: Modifier = Modifier, chart: @Composable () -> Unit) =
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(title ?: "Result", style = MaterialTheme.typography.titleMedium)
@@ -121,11 +102,9 @@ private fun MonthSummary(title: String?, s: Snapshot, current: Boolean, modifier
         // A finished month is measured against what it released, which is less than the budget in the first one.
         val total = if (current) s.monthBudget else s.allowance + s.setAside
         chart()
-        Text(
+        Hint(
             "${money(s.spent)} of ${money(total)}" + (if (current) " so far" else "") +
                 if (s.carried != 0L) " · ${money(s.carried, sign = true)} carried in" else "",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 
@@ -160,18 +139,11 @@ fun MonthScreen(
             return@LazyColumn
         }
         item {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                listOf("Payments", "Shops").forEachIndexed { i, label ->
-                    SegmentedButton(byShop == (i == 1), { byShop = i == 1 }, SegmentedButtonDefaults.itemShape(i, 2)) { Text(label) }
-                }
-            }
+            Segments(listOf("Payments", "Shops"), if (byShop) 1 else 0, Modifier.padding(horizontal = 16.dp)) { byShop = it == 1 }
         }
         if (day != null) item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Text(
-                    if (shown.isEmpty()) "No payments: ${day.day.inSentence()}" else "Only ${day.day.inSentence()}",
-                    Modifier.weight(1f), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
-                )
+                Hint(if (shown.isEmpty()) "No payments: ${day.day.inSentence()}" else "Only ${day.day.inSentence()}", Modifier.weight(1f))
                 TextButton({ picked = null }) { Text("Show all") }
             }
         }
@@ -192,13 +164,13 @@ fun MonthScreen(
 @Composable
 private fun Corrections(settings: Settings, s: Snapshot, onBudget: () -> Unit) {
     val repo = LocalContext.current.repo
-    FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) { Buttons {
         OutlinedButton(onBudget) { Text(if (s.monthBudget == 0L) "Set the budget" else "Change the budget") }
         val isReset = s.month.toString() in settings.carryResets
         if (settings.carryOver && (isReset || s.carried != 0L)) {
             OutlinedButton({ repo.carryInto(s.month, isReset) }) { Text(if (isReset) "Carry over from before" else "Start from zero") }
         }
-    }
+    } }
 }
 
 /** Changes the budget [month] has or had, alone or with those after it. */
@@ -210,43 +182,28 @@ private fun CorrectDialog(settings: Settings, ledger: Ledger, now: Long, month: 
     var later by rememberSaveable { mutableStateOf(false) }
     val amount = parseMoney(input)?.takeIf { it > 0 }
     val new = amount?.let { settings.correcting(month, it, later) } ?: settings
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text(settings.title(month)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                MoneyField(input, { input = it }, "Budget for the month", isError = input.isNotBlank() && amount == null)
-                Column(Modifier.selectableGroup()) {
-                    listOf(false to "Only this month", true to "Also all months after it").forEach { (value, text) ->
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(later == value, role = Role.RadioButton) { later = value },
-                            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-                        ) {
-                            RadioButton(later == value, null)
-                            Text(text, style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
-                }
-                val replaced = if (later && amount != null) settings.replacedAfter(month, amount) else emptyList()
-                if (replaced.isNotEmpty()) Text(
-                    "This replaces " + (replaced.take(SHOWN).map { (m, budget) -> "${money(budget)} from ${settings.title(m)}" } +
-                        listOfNotNull("${replaced.size - SHOWN} more".takeIf { replaced.size > SHOWN })).joinToString(", ") + ".",
-                )
-                val start = LocalDate.ofEpochDay(settings.startDay)
-                if (month == settings.firstMonth && start > settings.firstDay(month)) Text(
-                    "Only the days from ${start.inSentence()} count, which you can change in Settings." +
-                        if (settings.setAside && settings.recurring.isNotEmpty()) " Recurring payments are taken from the whole budget first." else "",
-                )
-                if (month < settings.monthOf(now.date())) {
-                    val result = remember(new, ledger, now) { snapshot(new, ledger, now, month).result }
-                    Text("The month ends at ${money(result, sign = true)}.")
-                }
-                LeftNow(settings, new, ledger)
-            }
-        },
-        confirmButton = { TextButton({ repo.correctBudget(month, amount!!, later); onClose() }, enabled = amount != null) { Text("Save") } },
-        dismissButton = { TextButton(onClose) { Text("Cancel") } },
-    )
+    Popup("Budget for ${settings.title(month)}", "Save", { repo.correctBudget(month, amount!!, later); onClose() }, onClose, enabled = amount != null) {
+        MoneyField(input, { input = it }, "Budget for the month")
+        Column(Modifier.selectableGroup()) {
+            RadioRow("Only this month", null, !later) { later = false }
+            RadioRow("Also all months after it", null, later) { later = true }
+        }
+        val replaced = if (later && amount != null) settings.replacedAfter(month, amount) else emptyList()
+        if (replaced.isNotEmpty()) Text(
+            "This replaces " + (replaced.take(SHOWN).map { (m, budget) -> "${money(budget)} from ${settings.title(m)}" } +
+                listOfNotNull("${replaced.size - SHOWN} more".takeIf { replaced.size > SHOWN })).joinToString(", ") + ".",
+        )
+        val start = LocalDate.ofEpochDay(settings.startDay)
+        if (month == settings.firstMonth && start > settings.firstDay(month)) Text(
+            "Only the days from ${start.inSentence()} count, which you can change in Settings." +
+                if (settings.setAside && settings.recurring.isNotEmpty()) " Recurring payments are taken from the whole budget first." else "",
+        )
+        if (month < settings.monthOf(now.date())) {
+            val result = remember(new, ledger, now) { snapshot(new, ledger, now, month).result }
+            Text("The month ends at ${money(result, sign = true)}.")
+        }
+        LeftNow(settings, new, ledger)
+    }
 }
 
 private const val SHOWN = 3

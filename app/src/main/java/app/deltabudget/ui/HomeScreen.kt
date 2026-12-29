@@ -22,10 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,8 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -142,82 +137,55 @@ fun HomeScreen(
 }
 
 @Composable
-private fun Hero(s: Snapshot) = Card(
-    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-    shape = MaterialTheme.shapes.extraLarge,
-    colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer),
+private fun Hero(s: Snapshot) = HeroCard(
+    s.recovery?.let { "Over budget, back on track $it" } ?: "Left to spend right now", money(s.delta, sign = true), deltaColor(s.delta),
 ) {
-    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column {
-            Text(
-                s.recovery?.let { "Over budget, back on track $it" } ?: "Left to spend right now",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                money(s.delta, sign = true),
-                style = MaterialTheme.typography.displayMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = deltaColor(s.delta),
-            )
-        }
-        DeltaBar(s.barFraction)
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Figure("Today", money(s.spentToday))
-            Figure("This month", "${money(s.spent)} of ${money(s.monthBudget)}")
-        }
-        if (s.carried != 0L) Figure("Carried over from before", money(s.carried, sign = true))
-        Text(
-            "${money(s.perDay)} " + (if (s.mode == Mode.DAILY) "added every midnight" else "a day, added every 15 minutes") +
-                if (s.setAside > 0) ". ${money(s.setAside)} is set aside for recurring payments." else "",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    DeltaBar(s.barFraction)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Figure("Today", money(s.spentToday))
+        Figure("This month", "${money(s.spent)} of ${money(s.monthBudget)}")
     }
+    if (s.carried != 0L) Figure("Carried over from before", money(s.carried, sign = true))
+    Hint(
+        "${money(s.perDay)} " + (if (s.mode == Mode.DAILY) "added every midnight" else "a day, added every 15 minutes") +
+            if (s.setAside > 0) ". ${money(s.setAside)} is set aside for recurring payments." else "",
+    )
 }
 
 private const val COMING_DAYS = 7L
 
 /** The recurring payments of the next days, so that they are no surprise to the budget. */
 @Composable
-private fun ComingCard(coming: List<Due>, today: LocalDate, setAside: Boolean, onClick: () -> Unit) = Card(
-    onClick, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-    colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer),
-) {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            Text(if (setAside) "Coming up, set aside" else "Coming up", style = MaterialTheme.typography.titleMedium)
-            Text(money(coming.sumOf { it.amount }), style = MaterialTheme.typography.titleMedium)
-        }
-        coming.forEach {
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
-                val style = MaterialTheme.typography.bodyMedium
-                val color = MaterialTheme.colorScheme.onSurfaceVariant
-                Text(it.of.name, Modifier.weight(1f), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(it.time(today), style = style, color = color)
-            }
+private fun ComingCard(coming: List<Due>, today: LocalDate, setAside: Boolean, onClick: () -> Unit) = InfoCard(onClick, spacing = 8.dp) {
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+        Text(if (setAside) "Coming up, set aside" else "Coming up", style = MaterialTheme.typography.titleMedium)
+        Text(money(coming.sumOf { it.amount }), style = MaterialTheme.typography.titleMedium)
+    }
+    coming.forEach {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
+            val style = MaterialTheme.typography.bodyMedium
+            val color = MaterialTheme.colorScheme.onSurfaceVariant
+            Text(it.of.name, Modifier.weight(1f), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(it.time(today), style = style, color = color)
         }
     }
 }
 
 /** The limits that are nearly used up, or more than that. */
 @Composable
-private fun LimitsCard(near: List<Pair<Category, Long>>, month: YearMonth, onCategory: (String) -> Unit) = Card(
-    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-    colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer),
-) {
+private fun LimitsCard(near: List<Pair<Category, Long>>, month: YearMonth, onCategory: (String) -> Unit) = InfoCard(padding = 0.dp) {
     near.forEach { (category, total) ->
         val limit = category.limitFor(month)!!
         Row(
             Modifier.fillMaxWidth().clickable { onCategory(category.id) }.padding(horizontal = 16.dp, vertical = 12.dp),
             Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
         ) {
-            Text(category.emoji, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge)
+            Emoji(category.emoji)
             Column {
                 Text(category.name, style = MaterialTheme.typography.titleMedium)
                 Text(
                     limitText(total, limit), style = MaterialTheme.typography.bodyMedium,
-                    color = if (total > limit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (total > limit) deltaColor(-1) else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -228,78 +196,56 @@ private fun LimitsCard(near: List<Pair<Category, Long>>, month: YearMonth, onCat
 private fun BackupCard(last: Long) {
     val repo = LocalContext.current.repo
     val backUp = rememberBackUp()
-    SetupCard(
+    QuestionCard(
         "Back up your payments",
         (if (last == 0L) "You have not done it yet." else "It was last done ${last.date().inSentence()}.") +
             " They are only on this phone, and are lost if it is.",
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Buttons {
             Button(backUp) { Text("Back up") }
             TextButton({ repo.update { it.copy(backupAskedAway = LocalDate.now().toEpochDay()) } }) { Text("Not now") }
         }
     }
 }
 
-private fun moment(time: Long) = "${time.date().title().replace("Today", "today").replace("Yesterday", "yesterday")} at ${time.clock()}"
+private fun moment(time: Long) = "${time.date().inSentence()} at ${time.clock()}"
 
 @Composable
 private fun GapCard(gap: Gap, onFill: (Gap) -> Unit) {
     val repo = LocalContext.current.repo
-    SetupCard(
+    QuestionCard(
         "${money(gap.amount, ore = true)} left your account unnoticed",
         "Your Bulder balance fell by more than the payments you were notified about, " +
             "between ${moment(gap.from)} and ${moment(gap.until)}.",
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ onFill(gap) }) { Text("Add payment") }
+        Buttons {
+            Button({ onFill(gap) }) { Text("Add a payment") }
             TextButton({ repo.update { it.copy(dismissedGaps = it.dismissedGaps + gap.id) } }) { Text("Not spending") }
         }
     }
 }
 
 @Composable
-fun Figure(label: String, value: String) = Column {
-    Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text(value, style = MaterialTheme.typography.titleMedium, softWrap = false)
-}
-
-@Composable
-fun Heading(title: String, text: String) = Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp)) {
-    Text(title, style = MaterialTheme.typography.titleMedium)
-    if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-@Composable
-private fun SetupCard(title: String, text: String, content: @Composable () -> Unit) =
-    OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
-            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            content()
-        }
-    }
-
-@Composable
 private fun BudgetSetup(month: YearMonth) {
     val repo = LocalContext.current.repo
     var input by rememberSaveable { mutableStateOf("") }
     val amount = parseMoney(input)?.takeIf { it > 0 }
-    SetupCard("Set a monthly budget", "What you want to spend in a month on food, fun and everything else. Rent and bills come next.") {
+    QuestionCard("Set a monthly budget", "What you want to spend in a month on food, fun and everything else. Rent and bills come next.") {
         MoneyField(input, { input = it }, "Budget per month")
-        Button({ repo.update { it.withBudget(month, amount!!) } }, enabled = amount != null) { Text("Set budget") }
+        Button({ repo.update { it.withBudget(month, amount!!) } }, enabled = amount != null) { Text("Set the budget") }
     }
 }
 
 @Composable
 private fun AccessCard() {
     val context = LocalContext.current
-    SetupCard(
+    QuestionCard(
         "Allow notification access",
         "This is how payments are found. Only the apps you choose are read, and nothing leaves the phone.\n\n" +
             "If the switch is greyed out, open App info, tap the menu in the corner and choose " +
             "“Allow restricted settings”. Then try again.",
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Buttons {
             Button({ openListenerSettings(context) }) { Text("Allow access") }
             TextButton({
                 context.startActivity(Intent(ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
@@ -320,7 +266,7 @@ private fun NotifyCard(onResult: () -> Unit) {
             context.startActivity(Intent(ACTION_APP_NOTIFICATION_SETTINGS).putExtra(EXTRA_APP_PACKAGE, context.packageName))
         }
     }
-    SetupCard("Show the delta bar", "Allow notifications to always have the bar in the notification shade.") {
+    QuestionCard("Show the delta bar", "Allow notifications to always have the bar in the notification shade.") {
         Button({ if (Build.VERSION.SDK_INT >= 33) request.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
             Text("Allow notifications")
         }

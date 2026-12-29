@@ -8,33 +8,23 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,13 +58,14 @@ fun Settings.title(month: YearMonth): String {
 fun LocalDate.title(today: LocalDate = LocalDate.now()): String = when (this) {
     today -> "Today"
     today.minusDays(1) -> "Yesterday"
-    else -> format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH))
+    // The year goes without saying only when it is this one.
+    else -> format(DateTimeFormatter.ofPattern(if (year == today.year) "EEEE d MMMM" else "EEEE d MMMM yyyy", Locale.ENGLISH))
 }
 
 /** For use after other words. */
-fun LocalDate.inSentence(): String = title().replace("Today", "today").replace("Yesterday", "yesterday").let {
-    if (year == LocalDate.now().year) it else "$it $year"
-}
+fun LocalDate.inSentence(): String = title().replace("Today", "today").replace("Yesterday", "yesterday")
+
+fun String.capital() = replaceFirstChar(Char::uppercase)
 
 fun Long.clock(): String =
     Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
@@ -103,19 +94,17 @@ fun DeltaBar(fraction: Float, modifier: Modifier = Modifier) {
     }
 }
 
+/** How large one is among others. [fraction] is of the largest. */
+@Composable
+fun ShareBar(fraction: Float) = Box(
+    Modifier.fillMaxWidth(fraction.coerceIn(.01f, 1f)).height(8.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(0.dp, 4.dp, 4.dp, 0.dp)),
+)
+
 /** Payments under a heading per day, each with what the day cost. [txs] must be newest first. */
 fun LazyListScope.payments(txs: List<Tx>, ledger: Ledger, onClick: (Tx) -> Unit) {
     txs.groupBy { it.time.date() }.forEach { (day, list) ->
         item("day$day") {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                val style = MaterialTheme.typography.titleSmall
-                val color = MaterialTheme.colorScheme.onSurfaceVariant
-                Text(day.title(), style = style, color = color)
-                Text(money(list.sumOf { ledger.effect(it) }), style = style, color = color)
-            }
+            DayHeading(day.title(), money(list.sumOf { ledger.effect(it) }))
         }
         items(list.size, { "tx${list[it].id}" }) { TxRow(list[it], ledger, onClick) }
     }
@@ -151,7 +140,7 @@ fun TxRow(tx: Tx, ledger: Ledger, onClick: (Tx) -> Unit, showDay: Boolean = fals
             val who = paidBack.map { it.payee }.distinct().let { if (it.size == 1) it[0] else "${it.size} people" }
             "${money(tx.amount, ore = true)}, $who paid ${money(paidBack.sumOf { it.amount }, ore = true)}"
         },
-        if (owed > 0) "${money(owed)} owed to you" else null,
+        if (owed > 0) "${money(owed, ore = true)} owed to you" else null,
         if (!isSplit) null else if (part != null) "Part of ${money(tx.amount, ore = true)}" else "Split",
     )
     ListItem(
@@ -159,16 +148,15 @@ fun TxRow(tx: Tx, ledger: Ledger, onClick: (Tx) -> Unit, showDay: Boolean = fals
         leadingContent = {
             // Until it is settled that there was a payment, there is nothing to categorise.
             val canChange = tx.status == Status.COUNTED || tx.status == Status.EXCLUDED
-            Box(
-                Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .clickable(onClickLabel = "Change category") { if (canChange) categorizing.open(tx) else onClick(tx) }
+            EmojiCircle(
+                categorizing.of.emoji(tx),
+                Modifier.clickable(onClickLabel = "Change category") { if (canChange) categorizing.open(tx) else onClick(tx) }
                     .clearAndSetSemantics {
                         contentDescription = "Category: ${categorizing.of.describe(tx)}"
                         role = Role.Button
                         onClick("Change category") { if (canChange) categorizing.open(tx) else onClick(tx); true }
                     },
-                contentAlignment = Alignment.Center,
-            ) { Text(categorizing.of.emoji(tx), style = MaterialTheme.typography.titleLarge) }
+            )
         },
         supportingContent = { Text((listOfNotNull(if (showDay) tx.time.date().title() else if (tx.isPlanned) null else tx.time.clock(), tx.sourceName) + notes).joinToString(" · ")) },
         trailingContent = {
@@ -187,33 +175,5 @@ fun TxRow(tx: Tx, ledger: Ledger, onClick: (Tx) -> Unit, showDay: Boolean = fals
     )
 }
 
-@Composable
-fun MoneyField(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, isError: Boolean = false) =
-    OutlinedTextField(
-        value, onChange, modifier.fillMaxWidth(),
-        label = { Text(label) },
-        suffix = { Text("kr") },
-        isError = isError,
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-    )
-
-@Composable
-fun SearchField(query: String, onQuery: (String) -> Unit, label: String, modifier: Modifier = Modifier) = OutlinedTextField(
-    query, onQuery, modifier.fillMaxWidth(),
-    label = { Text(label) },
-    singleLine = true,
-    trailingIcon = {
-        if (query.isNotEmpty()) IconButton({ onQuery("") }) { Icon(painterResource(R.drawable.ic_close), "Clear the search") }
-    },
-)
-
-/** Asks before something the user made is removed, since it cannot be brought back. */
-@Composable
-fun ConfirmRemove(title: String, text: String, onRemove: () -> Unit, onClose: () -> Unit) = AlertDialog(
-    onDismissRequest = onClose,
-    title = { Text(title) },
-    text = { Text(text) },
-    confirmButton = { TextButton({ onRemove(); onClose() }) { Text("Remove") } },
-    dismissButton = { TextButton(onClose) { Text("Cancel") } },
-)
+/** What an amount field is filled in with. It has its own "kr". */
+fun plainMoney(amount: Long) = money(amount, ore = true).removeSuffix("\u00A0kr")

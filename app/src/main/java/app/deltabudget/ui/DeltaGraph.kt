@@ -10,17 +10,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -42,7 +35,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
@@ -65,8 +57,6 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val CELL = 44.dp
-private val WEEKDAYS = 20.dp
 
 /**
  * How far ahead or behind each of [days] ended, with room for the days left before [end], drawn as [kind]. Tap
@@ -115,6 +105,10 @@ private class Pens(
     val measurer: TextMeasurer, val small: TextStyle, val strong: TextStyle,
     val ahead: Color, val behind: Color, val surface: Color, val ink: Color, val zero: Color, val grid: Color,
 ) {
+    // What is written needs more room when the text is set large.
+    val smallLine = measurer.measure("0", small).size.height
+    val strongLine = measurer.measure("0", strong).size.height
+
     fun of(delta: Long) = if (delta < 0) behind else ahead
 }
 
@@ -146,8 +140,10 @@ private fun DayPlot(days: List<DayDelta>, end: LocalDate, kind: MonthGraph, pick
     fun pick(x: Float, width: Int) = ((x - left) / step(width.toFloat())).roundToInt().coerceIn(days.indices)
 
     val spending = kind == MonthGraph.SPENDING
+    val written = with(density) { (2 * pens.strongLine + pens.smallLine).toDp() }
     Canvas(
-        Modifier.fillMaxWidth().height(if (spending) 256.dp else 200.dp)
+        // Besides what is written, the same room for the graph whatever the size of the text.
+        Modifier.fillMaxWidth().height((if (spending) 208.dp else 152.dp) + written)
             .pointerInput(days, count, left) { detectTapGestures { onTap(pick(it.x, size.width)) } }
             // Only sideways, so that the page can still be scrolled from here.
             .pointerInput(days, count, left) {
@@ -155,9 +151,9 @@ private fun DayPlot(days: List<DayDelta>, end: LocalDate, kind: MonthGraph, pick
             },
     ) {
         // Room for a number above the highest point and below the lowest.
-        val top = 24.dp.toPx()
-        val base = size.height - 24.dp.toPx()
-        val bottom = base - (if (spending) 74 else 18).dp.toPx()
+        val top = 8.dp.toPx() + pens.strongLine
+        val base = size.height - 8.dp.toPx() - pens.smallLine
+        val bottom = base - (if (spending) 58 else 2).dp.toPx() - pens.strongLine
         val low = if (grid) amounts.first().first else minOf(0, values.min())
         val high = if (grid) amounts.last().first else maxOf(values.max(), low + 1, 0)
         val step = step(size.width)
@@ -264,15 +260,17 @@ private fun DayCalendar(days: List<DayDelta>, end: LocalDate, picked: Int?, mark
     val rows = (offset + count + 6) / 7
     val most = days.maxOf { abs(it.delta) }.coerceAtLeast(1)
     val density = LocalDensity.current
-    fun pick(at: Offset, width: Int): Int? = with(density) {
+    val weekdays = with(density) { 4.dp.toPx() } + pens.smallLine
+    val cellHeight = with(density) { 12.dp.toPx() } + 2 * pens.smallLine
+    fun pick(at: Offset, width: Int): Int? {
         val column = (at.x / (width / 7f)).toInt().coerceIn(0, 6)
-        val row = ((at.y - WEEKDAYS.toPx()) / CELL.toPx()).toInt()
-        (row * 7 + column - offset).takeIf { at.y >= WEEKDAYS.toPx() && it in days.indices }
+        val row = ((at.y - weekdays) / cellHeight).toInt()
+        return (row * 7 + column - offset).takeIf { at.y >= weekdays && it in days.indices }
     }
     Canvas(
-        Modifier.fillMaxWidth().height(WEEKDAYS + CELL * rows)
-            .pointerInput(days, count) { detectTapGestures { onTap(pick(it, size.width)) } }
-            .pointerInput(days, count) { detectHorizontalDragGestures { change, _ -> pick(change.position, size.width)?.let(onDrag) } },
+        Modifier.fillMaxWidth().height(with(density) { (weekdays + cellHeight * rows).toDp() })
+            .pointerInput(days, count, cellHeight) { detectTapGestures { onTap(pick(it, size.width)) } }
+            .pointerInput(days, count, cellHeight) { detectHorizontalDragGestures { change, _ -> pick(change.position, size.width)?.let(onDrag) } },
     ) {
         val width = size.width / 7
         val gap = 2.dp.toPx()
@@ -290,8 +288,8 @@ private fun DayCalendar(days: List<DayDelta>, end: LocalDate, picked: Int?, mark
         }
         for (i in 0 until count) {
             val column = (i + offset) % 7
-            val at = Offset(column * width + gap / 2, WEEKDAYS.toPx() + (i + offset) / 7 * CELL.toPx() + gap / 2)
-            val cell = Size(width - gap, CELL.toPx() - gap)
+            val at = Offset(column * width + gap / 2, weekdays + (i + offset) / 7 * cellHeight + gap / 2)
+            val cell = Size(width - gap, cellHeight - gap)
             val corner = CornerRadius(6.dp.toPx())
             val delta = days.getOrNull(i)?.delta
             if (delta == null) drawRoundRect(pens.grid, at, cell, corner, alpha = 0.3f)
@@ -304,7 +302,7 @@ private fun DayCalendar(days: List<DayDelta>, end: LocalDate, picked: Int?, mark
                 )
             }
             centered("${first.plusDays(i.toLong()).dayOfMonth}", pens.small, column, at.y + 4.dp.toPx())
-            if (delta != null) centered(amount(delta), tight, column, at.y + 21.dp.toPx())
+            if (delta != null) centered(amount(delta), tight, column, at.y + 5.dp.toPx() + pens.smallLine)
         }
     }
 }
@@ -313,32 +311,14 @@ private fun DayCalendar(days: List<DayDelta>, end: LocalDate, picked: Int?, mark
 @Composable
 fun GraphDialog(settings: Settings, onClose: () -> Unit) {
     val repo = LocalContext.current.repo
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("Graph of a month") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Column(Modifier.selectableGroup()) {
-                    MonthGraph.entries.forEach { kind ->
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .selectable(settings.monthGraph == kind, role = Role.RadioButton) { repo.update { it.copy(monthGraph = kind) } }
-                                .padding(vertical = 8.dp),
-                            Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
-                        ) {
-                            RadioButton(settings.monthGraph == kind, null)
-                            Column {
-                                Text(kind.title, style = MaterialTheme.typography.bodyLarge)
-                                Text(kind.meaning, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    }
-                }
-                SwitchRow(
-                    "Mark the best and worst day", if (settings.monthGraph == MonthGraph.TOTALS) "Not shown on this graph" else null, settings.markDays,
-                ) { on -> repo.update { it.copy(markDays = on) } }
+    DonePopup("Graph of a month", onClose) {
+        Column(Modifier.selectableGroup()) {
+            MonthGraph.entries.forEach { kind ->
+                RadioRow(kind.title, kind.meaning, settings.monthGraph == kind) { repo.update { it.copy(monthGraph = kind) } }
             }
-        },
-        confirmButton = { TextButton(onClose) { Text("Done") } },
-    )
+        }
+        SwitchRow(
+            "Mark the best and worst day", if (settings.monthGraph == MonthGraph.TOTALS) "Not shown on this graph" else null, settings.markDays,
+        ) { on -> repo.update { it.copy(markDays = on) } }
+    }
 }

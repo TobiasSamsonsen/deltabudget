@@ -10,33 +10,21 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -44,7 +32,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -107,10 +94,8 @@ fun NotificationsScreen(settings: Settings, ledger: Ledger, now: Long, rulesFirs
         when (tab) {
             NotesTab.RECENT -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 item {
-                    Text(
-                        if (notes.isEmpty()) "Nothing yet. New ones from the apps you read appear here." else "Tap one to change how it is read.",
-                        Modifier.padding(16.dp), MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
-                    )
+                    if (notes.isEmpty()) Heading("Nothing yet", "New ones from the apps you read appear here.")
+                    else Hint("Tap one to change how it is read", Modifier.padding(16.dp))
                 }
                 items(notes.size, { "${notes[it].id}#$it" }) { NoteRow(notes[it], recorded(notes[it]), settings.noteRules, ledger, notes) { open = notes[it].id } }
             }
@@ -155,31 +140,18 @@ fun NotificationsScreen(settings: Settings, ledger: Ledger, now: Long, rulesFirs
                     )
                 }
                 item {
-                    ListItem(
-                        headlineContent = { Text("Add an exclusion") },
-                        supportingContent = { Text("Such as rent, by name or exact amount") },
-                        leadingContent = { Icon(painterResource(R.drawable.ic_add), null) },
-                        modifier = Modifier.clickable { excluding = true },
-                    )
+                    AddRow("Add an exclusion", "Such as rent, by name or exact amount") { excluding = true }
                 }
                 item { Heading("Presets", "Kinds the app already knows. Your own rules go first.") }
                 items(Preset.entries.size) {
                     val preset = Preset.entries[it]
                     val on = settings.isOn(preset)
-                    ListItem(
-                        headlineContent = { Text(preset.title) },
-                        supportingContent = {
-                            Text(
-                                when {
-                                    on -> preset.meaning
-                                    preset.source !in settings.sources -> "Off. Turning this on also starts reading the app."
-                                    else -> "Off. These are not recorded."
-                                },
-                            )
-                        },
-                        trailingContent = { Switch(on, null) },
-                        modifier = Modifier.toggleable(on, role = Role.Switch) { new -> repo.update { s -> s.with(preset, new) } },
-                    )
+                    val text = when {
+                        on -> preset.meaning
+                        preset.source !in settings.sources -> "Off. Turning this on also starts reading the app."
+                        else -> "Off. These are not recorded."
+                    }
+                    SwitchItem(preset.title, text, on) { new -> repo.update { s -> s.with(preset, new) } }
                 }
             }
         }
@@ -301,7 +273,7 @@ fun NoteSheet(note: Note, tx: Tx?, rule: NoteRule?, notes: List<Note>, onlyRule:
     var meaning by rememberSaveable {
         mutableStateOf(if (start.ignore) Meaning.IGNORE else start.incoming?.let { if (it) Meaning.RECEIVED else Meaning.PAID })
     }
-    var amount by rememberSaveable { mutableStateOf(start.amount?.let(::amountText).orEmpty()) }
+    var amount by rememberSaveable { mutableStateOf(start.amount?.let(::plainMoney).orEmpty()) }
     var name by rememberSaveable { mutableStateOf(start.name) }
     var count by rememberSaveable { mutableStateOf(start.count) }
     var always by rememberSaveable { mutableStateOf(onlyRule || start.always) }
@@ -369,7 +341,7 @@ fun NoteSheet(note: Note, tx: Tx?, rule: NoteRule?, notes: List<Note>, onlyRule:
         when (choosing) {
             Pick.AMOUNT -> if (i == pickedAmount) amountWord = null else words[i].amount?.let {
                 amountWord = i
-                amount = amountText(it)
+                amount = plainMoney(it)
             }
             Pick.NAME -> {
                 val new = words.tap(pickedName, i)
@@ -404,160 +376,122 @@ fun NoteSheet(note: Note, tx: Tx?, rule: NoteRule?, notes: List<Note>, onlyRule:
         else -> "This has to be in the notification above"
     }
 
-    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.imePadding()) {
+    Sheet(onClose, bottom = {
+        TextButton(onClose) { Text("Cancel") }
+        Button({
+            if (!onlyRule) {
+                if (ignore) repo.ignore(note) else repo.record(note, ore!!, incoming, name.trim(), count)
+            }
+            if (always) repo.addNoteRule(newRule, replaced)
+            onClose()
+        }, enabled = valid) { Text("Save") }
+    }) {
+        SheetTop(
+            if (onlyRule) "Edit the rule" else "What does this mean?", null,
+            if (onlyRule) "Shown on the latest one it fits. Payments already recorded stay as they are."
+            else "${note.appName}, ${note.time.date().inSentence()} at ${note.time.clock()}",
+        )
+        Segments(Meaning.entries.map { it.label }, meaning?.ordinal ?: -1) { meaning = Meaning.entries[it] }
+        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!ignore) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pick.entries.filter { it != Pick.KEYWORD && (it != Pick.WORD || wordsUsed && meaning != null) }.forEach {
+                            val (background, foreground) = it.colors()
+                            FilterChip(
+                                choosing == it, { pick = it }, { Text(it.label) },
+                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = background, selectedLabelColor = foreground),
+                            )
+                        }
+                    }
+                }
+                Hint(
+                    when (choosing) {
+                        Pick.AMOUNT -> "Tap the number that is the amount"
+                        Pick.NAME -> "Tap the words that are the name"
+                        Pick.WORD -> if (incoming) "Tap a word that shows you received money" else "Tap a word that shows you paid"
+                        Pick.KEYWORD -> "Tap words to ignore every notification with one of them"
+                    },
+                )
+                if (ignore) NoteWords(words, emptySet(), emptySet(), emptySet(), keywordsAt, choosing, ::tapped)
+                else NoteWords(words, setOfNotNull(pickedAmount), pickedName?.toSet().orEmpty(), tellingAt, emptySet(), choosing, ::tapped)
+            }
+        }
+        if (!ignore) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MoneyField(amount, { amount = it }, "Amount", isError = amount.isNotBlank() && ore == null)
+                TextBox(name, { name = it }, "Name")
+            }
+            val effect = when {
+                !count -> "Recorded, but does not change the delta"
+                incoming -> "Adds all of it to what you can spend right now"
+                else -> null
+            }
+            SwitchRow("Count in the budget", effect, count) { count = it }
+        }
+        if (!onlyRule) SwitchRow(
+            if (rule != null) "Change the rule for similar ones too" else "Do this for similar ones",
+            when {
+                ignore -> "New ones like this will be ignored"
+                amountAt != null && nameAt != null -> "Reads the amount and name from each new one"
+                amountAt != null -> "Reads the amount from each new one. The name stays the same."
+                nameAt != null -> "Reads the name from each new one. The amount stays the same."
+                else -> "New ones get this same amount and name"
+            },
+            always,
+        ) { always = it }
+        if (always) {
+            val fits = remember(newRule, notes) { notes.filter(newRule::fits) }
+            val others = fits.filter { it != note }.take(PREVIEWS)
+            val open = showMore || wordProblem != null || textProblem != null
             Column(
-                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                    .clickable(onClickLabel = if (open) "Hide" else "Change", role = Role.Button) { showMore = !open }
+                    .padding(vertical = 8.dp),
             ) {
-                Column {
-                    Text(if (onlyRule) "Change the rule" else "What does this mean?", style = MaterialTheme.typography.titleLarge)
-                    Hint(
-                        if (onlyRule) "Shown on the latest one it fits. Payments already recorded stay as they are."
-                        else "${note.appName}, ${note.time.date().title()} at ${note.time.clock()}",
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    Text("Which ones are similar", style = MaterialTheme.typography.bodyLarge)
+                    Text(if (open) "Hide" else "Change", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                }
+                Hint(
+                    (if (ignore) "From ${note.appName}, with ${keywords.quoted().ifEmpty { "no keyword yet" }}" else if (phrase.isBlank()) "Everything from ${note.appName} with an amount" else "From ${note.appName}, with “${phrase.trim()}”") +
+                        if (others.isEmpty()) ". No other recent ones." else ". ${fits.size - 1} other recent ${if (fits.size == 2) "one" else "ones"}:",
+                )
+                others.forEach {
+                    Text(
+                        if (ignore) it.text.replace('\n', ' ') else preview(newRule, it),
+                        Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    Meaning.entries.forEachIndexed { i, m ->
-                        SegmentedButton(
-                            meaning == m, { meaning = m }, SegmentedButtonDefaults.itemShape(i, Meaning.entries.size), icon = {},
-                        ) { Text(m.label) }
-                    }
-                }
-                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!ignore) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Pick.entries.filter { it != Pick.KEYWORD && (it != Pick.WORD || wordsUsed && meaning != null) }.forEach {
-                                    val (background, foreground) = it.colors()
-                                    FilterChip(
-                                        choosing == it, { pick = it }, { Text(it.label) },
-                                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = background, selectedLabelColor = foreground),
-                                    )
-                                }
-                            }
-                        }
-                        Hint(
-                            when (choosing) {
-                                Pick.AMOUNT -> "Tap the number that is the amount"
-                                Pick.NAME -> "Tap the words that are the name"
-                                Pick.WORD -> if (incoming) "Tap a word that shows you received money" else "Tap a word that shows you paid"
-                                Pick.KEYWORD -> "Tap words to ignore every notification with one of them"
-                            },
-                        )
-                        if (ignore) NoteWords(words, emptySet(), emptySet(), emptySet(), keywordsAt, choosing, ::tapped)
-                        else NoteWords(words, setOfNotNull(pickedAmount), pickedName?.toSet().orEmpty(), tellingAt, emptySet(), choosing, ::tapped)
-                    }
-                }
-                if (!ignore) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MoneyField(amount, { amount = it }, "Amount", isError = amount.isNotBlank() && ore == null)
-                        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
-                    }
-                    val effect = when {
-                        !count -> "Recorded, but does not change the delta"
-                        incoming -> "Adds all of it to what you can spend right now"
-                        else -> null
-                    }
-                    SwitchRow("Count in the budget", effect, count) { count = it }
-                }
-                if (!onlyRule) SwitchRow(
-                    if (rule != null) "Change the rule for similar ones too" else "Do this for similar ones",
-                    when {
-                        ignore -> "New ones like this will be ignored"
-                        amountAt != null && nameAt != null -> "Reads the amount and name from each new one"
-                        amountAt != null -> "Reads the amount from each new one. The name stays the same."
-                        nameAt != null -> "Reads the name from each new one. The amount stays the same."
-                        else -> "New ones get this same amount and name"
-                    },
-                    always,
-                ) { always = it }
-                if (always) {
-                    val fits = remember(newRule, notes) { notes.filter(newRule::fits) }
-                    val others = fits.filter { it != note }.take(PREVIEWS)
-                    val open = showMore || wordProblem != null || textProblem != null
-                    Column(
-                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
-                            .clickable(onClickLabel = if (open) "Hide" else "Change", role = Role.Button) { showMore = !open }
-                            .padding(vertical = 8.dp),
-                    ) {
-                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                            Text("Which ones are similar", style = MaterialTheme.typography.bodyLarge)
-                            Text(if (open) "Hide" else "Change", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-                        }
-                        Hint(
-                            (if (ignore) "From ${note.appName}, with ${keywords.quoted().ifEmpty { "no keyword yet" }}" else if (phrase.isBlank()) "Everything from ${note.appName} with an amount" else "From ${note.appName}, with “${phrase.trim()}”") +
-                                if (others.isEmpty()) ". No other recent ones." else ". ${fits.size - 1} other recent ${if (fits.size == 2) "one" else "ones"}:",
-                        )
-                        others.forEach {
-                            Text(
-                                if (ignore) it.text.replace('\n', ' ') else preview(newRule, it),
-                                Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    if (open) {
-                        if (ignore) OutlinedTextField(
-                            keywordText, { ownKeywords = it }, Modifier.fillMaxWidth(),
-                            label = { Text("Keywords") },
-                            supportingText = { Text(textProblem ?: "Separate with commas. One is enough, anywhere in the text, also inside a longer word.") },
-                            isError = textProblem != null,
-                        ) else OutlinedTextField(
-                            phrase, { ownPhrase = it }, Modifier.fillMaxWidth(),
-                            label = { Text("Text they have in common") },
-                            supportingText = { Text(textProblem ?: "Leave empty for everything with an amount") },
-                            isError = textProblem != null,
-                            singleLine = true,
-                        )
-                        if (!ignore) SwitchRow("A word tells if I paid or received", "For messages that come in both kinds", byWord) {
-                            byWord = it
-                            showMore = true
-                            pick = if (it) Pick.WORD else Pick.AMOUNT
-                        }
-                        if (wordsUsed) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                paidWord, { paidWord = it }, Modifier.fillMaxWidth(), label = { Text("Word when I paid") },
-                                isError = wordProblem != null, singleLine = true,
-                            )
-                            OutlinedTextField(
-                                receivedWord, { receivedWord = it }, Modifier.fillMaxWidth(), label = { Text("Word when I received") },
-                                supportingText = {
-                                    Text(
-                                        wordProblem ?: when {
-                                            tellingWords.size < 2 -> "Ones without the word count as the opposite"
-                                            phrase.isBlank() -> "Ones with neither or both are read as if there was no rule"
-                                            else -> "Ones with neither or both will need a look"
-                                        },
-                                    )
-                                },
-                                isError = wordProblem != null, singleLine = true,
-                            )
-                        }
-                    }
-                }
             }
-            // Outside what scrolls, so that a good suggestion takes one tap to accept.
-            HorizontalDivider(Modifier.padding(top = 8.dp))
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            ) {
-                TextButton(onClose) { Text("Cancel") }
-                Button({
-                    if (!onlyRule) {
-                        if (ignore) repo.ignore(note) else repo.record(note, ore!!, incoming, name.trim(), count)
-                    }
-                    if (always) repo.addNoteRule(newRule, replaced)
-                    onClose()
-                }, enabled = valid) { Text("Save") }
+            if (open) {
+                if (ignore) TextBox(
+                    keywordText, { ownKeywords = it }, "Keywords", isError = textProblem != null, singleLine = false,
+                    hint = textProblem ?: "Separate with commas. One is enough, anywhere in the text, also inside a longer word.",
+                ) else TextBox(
+                    phrase, { ownPhrase = it }, "Text they have in common", isError = textProblem != null,
+                    hint = textProblem ?: "Leave empty for everything with an amount",
+                )
+                if (!ignore) SwitchRow("A word tells if I paid or received", "For messages that come in both kinds", byWord) {
+                    byWord = it
+                    showMore = true
+                    pick = if (it) Pick.WORD else Pick.AMOUNT
+                }
+                if (wordsUsed) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextBox(paidWord, { paidWord = it }, "Word when I paid", isError = wordProblem != null)
+                    TextBox(
+                        receivedWord, { receivedWord = it }, "Word when I received", isError = wordProblem != null,
+                        hint = wordProblem ?: when {
+                            tellingWords.size < 2 -> "Ones without the word count as the opposite"
+                            phrase.isBlank() -> "Ones with neither or both are read as if there was no rule"
+                            else -> "Ones with neither or both will need a look"
+                        },
+                    )
+                }
             }
         }
     }
 }
-
-@Composable
-private fun Hint(text: String) =
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 /** The colour each kind of value is marked with, and the one to write on it with. */
 @Composable
@@ -571,8 +505,6 @@ private fun Pick.colors() = MaterialTheme.colorScheme.run {
 }
 
 private const val PREVIEWS = 4
-
-private fun amountText(ore: Long) = money(ore, ore = true).removeSuffix("\u00A0kr")
 
 private fun Suggestion.summary() = "looks like ${money(amount!!, ore = true)}" + when (incoming) {
     true -> " received, "

@@ -7,10 +7,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.foundation.clickable
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,19 +72,13 @@ fun DataRows(lastBackup: Long) {
 
     restoring?.let { backup ->
         val count = backup.payments.count { it.status != Status.IGNORED }
-        AlertDialog(
-            onDismissRequest = { restoring = null },
-            title = { Text("Replace everything?") },
-            text = { Text("The backup holds $count payments. All payments and settings in the app now will be deleted.") },
-            confirmButton = {
-                TextButton({
-                    val ok = runCatching { repo.restore(backup) }.isSuccess
-                    restoring = null
-                    toast(context, if (ok) "Restored" else "Could not restore the backup")
-                }) { Text("Replace") }
-            },
-            dismissButton = { TextButton({ restoring = null }) { Text("Cancel") } },
-        )
+        Popup("Replace everything?", "Replace", {
+            val ok = runCatching { repo.restore(backup) }.isSuccess
+            restoring = null
+            toast(context, if (ok) "Restored" else "Could not restore the backup")
+        }, { restoring = null }) {
+            Text("The backup holds $count payments. All payments and settings in the app now are removed, which cannot be undone.")
+        }
     }
 }
 

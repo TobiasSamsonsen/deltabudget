@@ -193,7 +193,7 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
                         IconButton({ rulesFirst = false; showNotes = true }) { Icon(painterResource(R.drawable.ic_notifications), "Recent notifications") }
                     }
                     if (shownMonth != null && !showNotes && !editing) TextButton({ choosingGraph = true }) { Text("Graph") }
-                    if (tab == Tab.SPENDING && !isDeeper) TextButton({ editing = true }) { Text("Edit") }
+                    if (tab == Tab.SPENDING && !isDeeper) TextButton({ editing = true }) { Text("Categories") }
                 },
             )
         },

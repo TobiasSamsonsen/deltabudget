@@ -22,22 +22,14 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -66,7 +58,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -255,13 +246,7 @@ fun RecurringSetup(settings: Settings, ledger: Ledger, now: Long, from: Step, on
             }
         }
     }
-    if (leaving) AlertDialog(
-        onDismissRequest = { leaving = false },
-        title = { Text("Leave without saving?") },
-        text = { Text("What you have added here is not kept.") },
-        confirmButton = { TextButton(onClose) { Text("Leave") } },
-        dismissButton = { TextButton({ leaving = false }) { Text("Stay") } },
-    )
+    if (leaving) Popup("Leave without saving?", "Leave", onClose, { leaving = false }, cancel = "Stay") { Text("What you have added here is not kept.") }
 }
 
 /** What to ask about one that has not come yet. */
@@ -296,46 +281,27 @@ private fun WhyStep(onNext: () -> Unit) = Page(
 ) {
     Picture("Without", "The day rent is paid, you seem far behind.", listOf(0f, .14f, .28f, .42f, -.58f, -.44f, -.3f, -.16f, -.02f), colorResource(R.color.negative))
     Picture("With", "Rent is paid, and you are still on track.", listOf(0f, .07f, .14f, .21f, .28f, .35f, .42f, .49f, .56f), colorResource(R.color.positive))
-    Text("Nothing changes until you save at the end.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Hint("Nothing changes until you save at the end.")
 }
 
 /** How the delta goes through a month where rent is paid in the middle. [text] says what it shows. */
 @Composable
-private fun Picture(title: String, text: String, points: List<Float>, color: Color) = Card(
-    Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainer),
-) {
+private fun Picture(title: String, text: String, points: List<Float>, color: Color) = InfoCard(modifier = Modifier, spacing = 4.dp) {
     val zero = MaterialTheme.colorScheme.outline
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Canvas(Modifier.fillMaxWidth().height(60.dp).padding(top = 8.dp)) {
-            fun at(i: Int) = Offset(size.width * i / points.lastIndex, size.height * (.5f - points[i] * .8f))
-            drawLine(zero, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 1.dp.toPx())
-            val line = Path().apply { points.indices.forEach { if (it == 0) moveTo(at(it).x, at(it).y) else lineTo(at(it).x, at(it).y) } }
-            drawPath(line, color, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        }
+    Text(title, style = MaterialTheme.typography.titleMedium)
+    Hint(text)
+    Canvas(Modifier.fillMaxWidth().height(60.dp).padding(top = 8.dp)) {
+        fun at(i: Int) = Offset(size.width * i / points.lastIndex, size.height * (.5f - points[i] * .8f))
+        drawLine(zero, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 1.dp.toPx())
+        val line = Path().apply { points.indices.forEach { if (it == 0) moveTo(at(it).x, at(it).y) else lineTo(at(it).x, at(it).y) } }
+        drawPath(line, color, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
-
-/** Something to choose, which can be tapped anywhere. */
-@Composable
-private fun Choice(title: String, text: String?, emoji: String? = null, trailing: String? = null, control: (@Composable () -> Unit)? = null, modifier: Modifier = Modifier, onClick: () -> Unit) =
-    OutlinedCard(onClick, modifier.fillMaxWidth()) {
-        Row(Modifier.heightIn(min = 72.dp).padding(16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-            control?.invoke()
-            if (emoji != null) Text(emoji, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge)
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (text != null) Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (trailing != null) Text(trailing, style = MaterialTheme.typography.titleMedium)
-        }
-    }
 
 @Composable
 private fun PaymentChoice(tx: Tx, onClick: () -> Unit) {
     val categorizer = LocalCategorizing.current.of
-    Choice(categorizer.name(tx), "Paid ${tx.time.date().inSentence()}", categorizer.emoji(tx), money(tx.amount), onClick = onClick)
+    ChoiceCard(categorizer.name(tx), "Paid ${tx.time.date().inSentence()}", categorizer.emoji(tx), money(tx.amount, ore = true), onClick = onClick)
 }
 
 @Composable
@@ -348,8 +314,8 @@ private fun HomeStep(chosen: Recurring?, today: LocalDate, onYes: (String) -> Un
         if (chosen != null) {
             ItemCard(chosen, today, null)
         } else {
-            Choice("Rent", null, "🏠") { onYes("Rent") }
-            Choice("Mortgage", null, "🏦") { onYes("Mortgage") }
+            ChoiceCard("Rent", null, "🏠") { onYes("Rent") }
+            ChoiceCard("Mortgage", null, "🏦") { onYes("Mortgage") }
         }
     }
 }
@@ -362,19 +328,7 @@ private fun FoundStep(found: List<Recurring>, declined: Set<String>, onChange: (
         found.forEach { r ->
             val on = r.shop !in declined
             fun toggle() = onChange(if (on) declined + r.shop else declined - r.shop)
-            OutlinedCard(Modifier.fillMaxWidth()) {
-                Row(
-                    Modifier.toggleable(on, role = Role.Checkbox) { toggle() }.fillMaxWidth().heightIn(min = 72.dp).padding(16.dp),
-                    Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
-                ) {
-                    Checkbox(on, null)
-                    Column(Modifier.weight(1f)) {
-                        Text(r.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(r.every.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Text((if (r.varies) "about " else "") + money(r.amount), style = MaterialTheme.typography.titleMedium)
-                }
-            }
+            ChoiceCard(r.name, r.every.title, trailing = r.price(), control = { Checkbox(on, null) }) { toggle() }
         }
     }
 }
@@ -383,15 +337,15 @@ private fun FoundStep(found: List<Recurring>, declined: Set<String>, onChange: (
 @Composable
 private fun OthersStep(items: List<Recurring>, today: LocalDate, onRemove: (Recurring) -> Unit, onAdd: (Kind?) -> Unit, onNext: () -> Unit) = Page(
     if (items.isEmpty()) "What do you pay regularly?" else "Anything else?", "Tap one to add it. You can always add more later.",
-    if (items.isEmpty()) "I have none" else "That’s all", onNext = onNext,
+    if (items.isEmpty()) "I have none" else "That is all", onNext = onNext,
 ) {
     FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(12.dp), maxItemsInEachRow = 2) {
         val left = KINDS.filter { k -> items.none { it.name == k.name || it.emoji == k.emoji } }
         (left + null).forEach { kind ->
-            Card({ onAdd(kind) }, Modifier.weight(1f), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    Text(kind?.emoji ?: "➕", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleMedium)
-                    Text(kind?.name ?: "Other", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            InfoCard({ onAdd(kind) }, Modifier.weight(1f), padding = 0.dp) {
+                Row(Modifier.heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Emoji(kind?.emoji ?: "➕")
+                    Text(kind?.name ?: "Other", style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -408,13 +362,13 @@ private fun OthersStep(items: List<Recurring>, today: LocalDate, onRemove: (Recu
 }
 
 @Composable
-private fun ItemCard(r: Recurring, today: LocalDate, onRemove: (() -> Unit)?) = OutlinedCard(Modifier.fillMaxWidth()) {
+private fun ItemCard(r: Recurring, today: LocalDate, onRemove: (() -> Unit)?) = InfoCard(modifier = Modifier, padding = 0.dp) {
     Row(Modifier.padding(start = 16.dp, end = if (onRemove == null) 16.dp else 4.dp, top = 8.dp, bottom = 8.dp).heightIn(min = 48.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
         val category = LocalCategorizing.current.of.let { it[it.current(Shops.category(r.name, it.learned))]?.emoji }
-        Text(r.emoji.ifEmpty { category ?: UNKNOWN }, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleLarge)
+        Emoji(r.emoji.ifEmpty { category ?: UNKNOWN })
         Column(Modifier.weight(1f)) {
             Text(r.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${(if (r.varies) "About " else "") + money(r.amount)}, ${r.every.short}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Hint("${r.price().capital()}, ${r.every.short}")
         }
         if (onRemove != null) IconButton(onRemove) { Icon(painterResource(R.drawable.ic_close), "Remove ${r.name}") }
     }
@@ -439,8 +393,8 @@ private fun AmountStep(a: Adding, onChange: (Adding) -> Unit, onPick: (() -> Uni
         enabled = amount != null && a.name.isNotBlank(), onNext = onNext, other = if (onPick != null) "Choose from my payments instead" else null, onOther = { onPick?.invoke() },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            if (asksName) OutlinedTextField(a.name, { onChange(a.copy(name = it)) }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
-            MoneyField(a.amount, { onChange(a.copy(amount = it)) }, "Amount each time", isError = a.amount.isNotBlank() && amount == null)
+            if (asksName) TextBox(a.name, { onChange(a.copy(name = it)) }, "Name")
+            MoneyField(a.amount, { onChange(a.copy(amount = it)) }, "Amount each time")
             SwitchRow("It varies", if (a.varies) "Write about what it usually is" else "Turn on if it is different each time", a.varies) { onChange(a.copy(varies = it)) }
         }
     }
@@ -455,11 +409,11 @@ private fun WhenStep(a: Adding, last: Tx?, today: LocalDate, onChange: (Adding) 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("How often", style = MaterialTheme.typography.titleMedium)
             PeriodChoice(a.every) { onChange(a.copy(every = it)) }
-            if (a.every.days > 31) Text("A little is set aside each month until it comes.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (a.every.days > 31) Hint("A little is set aside each month until it comes.")
         }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Next time", style = MaterialTheme.typography.titleMedium)
-            Choice(next?.inSentence()?.replaceFirstChar(Char::uppercase) ?: "Choose the day", if (next == null) "If it is already paid, choose the one after" else "Tap to change", "📅") { choosing = true }
+            ChoiceCard(next?.title() ?: "Choose the day", if (next == null) "If it is already paid, choose the one after" else "Tap to change", "📅") { choosing = true }
         }
         if (a.from == null) AutoRow(a.auto) { onChange(a.copy(auto = it)) }
     }
@@ -491,15 +445,15 @@ private fun BudgetStep(
         "Is your budget of ${money(budget)} meant to cover these?", "They come to ${money(sum)} a month.", "Continue", enabled = if (isNew) isValid else makeRoom != null, onNext = onNext,
     ) {
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Choice(
+            ChoiceCard(
                 "No, it is for everything else", "The budget becomes ${money(budget + sum)}.\nYou get ${money(with)} a day.",
                 control = { RadioButton(makeRoom == true, null) },
             ) { onRoom(true) }
-            Choice(
+            ChoiceCard(
                 "Yes, they are part of it", "The budget stays ${money(budget)}.\n" + if (isEnough && without > 0) "You get ${money(without)} a day." else "But that leaves nothing for each day.",
                 control = { RadioButton(makeRoom == false, null) },
             ) { onRoom(false) }
-            Choice("Set a new budget", "For everything, also these. You can write your salary.", control = { RadioButton(isNew, null) }) {
+            ChoiceCard("Set a new budget", "For everything, also these. You can write your salary.", control = { RadioButton(isNew, null) }) {
                 justChosen = true
                 onNew()
             }
@@ -518,7 +472,7 @@ private fun NewBudget(now: Long, typed: String, amount: Long?, new: Applied?, fo
     LaunchedEffect(amount) { if (amount != null) all.bringIntoView() }
     val isTooLow = amount != null && new != null && amount <= new.covered
     Column(Modifier.bringIntoViewRequester(all), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        MoneyField(typed, onType, "Budget for a month", Modifier.focusRequester(field), isError = typed.isNotBlank() && amount == null)
+        MoneyField(typed, onType, "Budget per month", Modifier.focusRequester(field))
         if (new != null) {
             val covered = money(new.covered)
             val perDay = remember(new) { snapshot(new.settings.copy(setAside = true), new.ledger, now).perDay }
@@ -551,14 +505,12 @@ private fun ReviewStep(settings: Settings, ledger: Ledger, now: Long, setup: Set
             Line(null, "Budget each month", budget)
         }
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            val style = MaterialTheme.typography.bodyMedium
-            val color = MaterialTheme.colorScheme.onSurfaceVariant
-            Text("When one of them is paid, what you have left does not fall. If the price is different, only the difference counts.", style = style, color = color)
-            if ((setup.makeRoom || setup.budget != null) && done.settings.budgetFor(month) < budget * 9 / 10) Text("Some of them are not paid again this month, so the budget is lower until ${settings.title(month.plusMonths(1))}.", style = style, color = color)
-            if (done.removedRules.isNotEmpty()) Text(
-                "These are no longer excluded: " + done.removedRules.joinToString { it.words() } + ". Other payments that matched will count from now on.", style = style, color = color,
+            Hint("When one of them is paid, what you have left does not fall. If the price is different, only the difference counts.")
+            if ((setup.makeRoom || setup.budget != null) && done.settings.budgetFor(month) < budget * 9 / 10) Hint("Some of them are not paid again this month, so the budget is lower until ${settings.title(month.plusMonths(1))}.")
+            if (done.removedRules.isNotEmpty()) Hint(
+                "These are no longer excluded: " + done.removedRules.joinToString { it.words() } + ". Other payments that matched will count from now on.",
             )
-            if (setup.items.any { it.auto }) Text("Those you have typed in count on their day, also without a notification.", style = style, color = color)
+            if (setup.items.any { it.auto }) Hint("Those you have typed in count on their day, also without a notification.")
         }
     }
 }
@@ -566,30 +518,25 @@ private fun ReviewStep(settings: Settings, ledger: Ledger, now: Long, setup: Set
 /** How much of [budget] is [fixed], and the rest. */
 @Composable
 private fun BudgetBar(fixed: Long, budget: Long) = Row(Modifier.fillMaxWidth().height(20.dp).clearAndSetSemantics {}, Arrangement.spacedBy(2.dp)) {
-    if (fixed > 0) Box(Modifier.weight(fixed.toFloat()).fillMaxSize().clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.outline))
-    if (budget > fixed) Box(Modifier.weight((budget - fixed).toFloat()).fillMaxSize().clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.primary))
+    if (fixed > 0) Box(Modifier.weight(fixed.toFloat()).fillMaxSize().clip(MaterialTheme.shapes.extraSmall).background(MaterialTheme.colorScheme.outline))
+    if (budget > fixed) Box(Modifier.weight((budget - fixed).toFloat()).fillMaxSize().clip(MaterialTheme.shapes.extraSmall).background(MaterialTheme.colorScheme.primary))
 }
 
 @Composable
 private fun Line(color: Color?, text: String, amount: Long) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-    Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(color ?: Color.Transparent))
+    Box(Modifier.size(12.dp).clip(MaterialTheme.shapes.extraSmall).background(color ?: Color.Transparent))
     Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
     Text(money(amount), style = MaterialTheme.typography.titleMedium)
 }
 
 /** Leads to the setup from an empty page or from the budget. */
 @Composable
-fun SetupInvitation(onStart: () -> Unit, onAway: (() -> Unit)?) = OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Do you pay rent or bills?", style = MaterialTheme.typography.titleLarge)
-        Text(
-            "Set the money aside from the start of the month, so that you see what is left for everything else.",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onStart) { Text("Set it up") }
-            if (onAway != null) TextButton(onAway) { Text("Not now") }
-        }
+fun SetupInvitation(onStart: () -> Unit, onAway: (() -> Unit)?) = QuestionCard(
+    "Do you pay rent or bills?", "Set the money aside from the start of the month, so that you see what is left for everything else.",
+) {
+    Buttons {
+        Button(onStart) { Text("Set it up") }
+        if (onAway != null) TextButton(onAway) { Text("Not now") }
     }
 }
 
@@ -599,17 +546,13 @@ fun RecognizeCard(r: Recurring, tx: Tx) {
     val repo = LocalContext.current.repo
     val categorizer = LocalCategorizing.current.of
     val shop = categorizer.shop(tx) ?: return
-    OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Was this “${r.name}”?", style = MaterialTheme.typography.titleLarge)
-            Text(
-                "${money(tx.amount, ore = true)} to ${categorizer.name(tx)}, ${tx.time.date().inSentence()}. If so, it is taken from what was set aside, and the app knows it the next time.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ repo.link(r, tx) }) { Text("Yes") }
-                OutlinedButton({ repo.decline(r, tx, shop) }) { Text("No") }
-            }
+    QuestionCard(
+        "Was this “${r.name}”?",
+        "${money(tx.amount, ore = true)} to ${categorizer.name(tx)}, ${tx.time.date().inSentence()}. If so, it is taken from what was set aside, and the app knows it the next time.",
+    ) {
+        Buttons {
+            Button({ repo.link(r, tx) }) { Text("Yes") }
+            TextButton({ repo.decline(r, tx, shop) }) { Text("No") }
         }
     }
 }
