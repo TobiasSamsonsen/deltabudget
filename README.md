@@ -20,7 +20,7 @@ behind your budget you are, in a permanent notification and a widget.
   is left after them. Tells about new prices and ones that have stopped. Mark a payment as repeating, add one by hand,
   or confirm those the app has noticed.
 - A setup that asks one thing at a time: rent, what the app has found, other bills, and whether the budget is meant to
-  cover them. Nothing has to have been paid yet: what you type in is added on its day, and a notification about it
+  cover them or is to be a new one. Nothing has to have been paid yet: what you type in is added on its day, and a notification about it
   takes its place, after asking if it is not clear.
 - Everything about it can be put right: say that a payment is or is not the one, mark it as paid, skip it once, or
   change the price. What you say goes before what the app thinks, and most of it can be undone.

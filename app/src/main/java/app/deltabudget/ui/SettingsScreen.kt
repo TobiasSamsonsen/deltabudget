@@ -49,6 +49,8 @@ import app.deltabudget.Mode
 import app.deltabudget.Settings
 import app.deltabudget.Snapshot
 import app.deltabudget.money
+import app.deltabudget.usualBudget
+import app.deltabudget.withUsualBudget
 import app.deltabudget.parseMoney
 import app.deltabudget.repo
 import java.time.LocalDate
@@ -202,7 +204,7 @@ private fun LinkRow(title: String, text: String, color: Color = MaterialTheme.co
 @Composable
 private fun BudgetDialog(settings: Settings, month: YearMonth, onClose: () -> Unit) {
     val repo = LocalContext.current.repo
-    val current = settings.budgetFor(month)
+    val current = settings.usualBudget(month)
     var input by rememberSaveable { mutableStateOf(if (current == 0L) "" else money(current, ore = true).removeSuffix("\u00A0kr")) }
     val amount = parseMoney(input)?.takeIf { it > 0 }
     AlertDialog(
@@ -212,10 +214,13 @@ private fun BudgetDialog(settings: Settings, month: YearMonth, onClose: () -> Un
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Applies from ${settings.title(month)}. Earlier months keep the budget they had.")
                 MoneyField(input, { input = it }, "Budget per month", isError = input.isNotBlank() && amount == null)
+                if (settings.budgetFor(month) != current) Text(
+                    "${settings.title(month)} has ${money((if (amount == null) settings else settings.withUsualBudget(month, amount)).budgetFor(month))}, since not all recurring payments fall in it.",
+                )
             }
         },
         confirmButton = {
-            TextButton({ repo.update { it.withBudget(month, amount!!) }; onClose() }, enabled = amount != null) { Text("Save") }
+            TextButton({ repo.update { it.withUsualBudget(month, amount!!) }; onClose() }, enabled = amount != null) { Text("Save") }
         },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )

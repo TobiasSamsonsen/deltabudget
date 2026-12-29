@@ -115,7 +115,7 @@ fun bills(settings: Settings, ledger: Ledger, today: LocalDate, zone: ZoneId): B
  * what is left for the rest stays the same. The exclusions that kept it out are removed.
  */
 fun Settings.including(due: Due, month: YearMonth): Settings =
-    withBudget(month, budgetFor(month) + due.amount).copy(
+    changing(month, due.amount).copy(
         rules = rules - keptOutBy(due).toSet(), recurring = recurring.map { if (it.id == due.of.id) due.inside().copy(raised = due.amount) else it },
     )
 

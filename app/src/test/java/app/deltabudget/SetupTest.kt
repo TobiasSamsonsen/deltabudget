@@ -96,6 +96,39 @@ class SetupTest {
         assertEquals(setOf("kiwi"), more.settings.notRecurring)
     }
 
+    @Test fun aNewBudget() {
+        val january = december.plusMonths(1)
+        fun budgets(s: Settings) = listOf(december.minusMonths(1), december, january, january.plusMonths(5)).map(s::budgetFor)
+        // The rent for December is paid already, so January has a budget of its own
+        val first = Setup(listOf(item("Rent", 900_000, "2027-01-01")), makeRoom = true).applied(base, none, today)
+        assertEquals(listOf(310_000L, 310_000L, 1_210_000L, 1_210_000L), budgets(first.settings))
+        // 200 kr a day for the rest, whatever the budget was. Rent from before comes on top as well, but earlier months are left alone
+        for (from in listOf(first.settings, first.settings.withUsualBudget(december, 2_000_000))) {
+            val s = Setup(listOf(item("Phone", 40_000, "2026-12-15")), makeRoom = false, budget = 620_000).applied(from, first.ledger, today)
+            assertEquals(listOf(310_000L, 660_000L, 1_560_000L, 1_560_000L), budgets(s.settings))
+            assertEquals(20_000L, s.on(today).perDay)
+            assertEquals(20_000L, snapshot(s.settings, Ledger(listOf(tx("Phone", 40_000, "2026-12-15"))), at(LocalDate.of(2027, 1, 5))).perDay)
+            assertEquals(listOf(900_000L, 40_000L), s.settings.recurring.map { it.raised })
+        }
+    }
+
+    @Test fun changingTheUsualBudget() {
+        val january = december.plusMonths(1)
+        fun budgets(s: Settings) = listOf(december.minusMonths(1), december, january, january.plusMonths(5)).map(s::budgetFor)
+        assertEquals(listOf(310_000L, 500_000L, 500_000L, 500_000L), budgets(base.withUsualBudget(december, 500_000)))
+        assertEquals(500_000L, Settings().withUsualBudget(december, 500_000).budgetFor(january))
+        val s = Setup(listOf(item("Rent", 900_000, "2027-01-01")), makeRoom = true).applied(base, none, today).settings
+        assertEquals(1_210_000L, s.usualBudget(december))
+        // It lasts, and there is as much more for the rest in both
+        assertEquals(listOf(310_000L, 400_000L, 1_300_000L, 1_300_000L), budgets(s.withUsualBudget(december, 1_300_000)))
+        assertEquals(s, s.withUsualBudget(december, 1_210_000))
+        assertTrue(s.withUsualBudget(december, 100_000).budgetFor(december) > 0)
+        // Including one that was outside the budget lasts as well
+        val out = s.copy(recurring = s.recurring + item("Barnehage", 300_000, "2026-12-20"), rules = listOf(Rule("barnehage")))
+        val d = due(out, none, Categorizer(out, none), today).single { it.of.name == "Barnehage" }
+        assertEquals(listOf(310_000L, 610_000L, 1_510_000L, 1_510_000L), budgets(out.including(d, december)))
+    }
+
     @Test fun whatToChooseFrom() {
         val txs = (1..9).map { tx("Kiwi", 200_000, "2026-12-0$it") } + tx("Utleier", 900_000, "2026-12-01") + tx("Spotify", 12_900, "2026-11-20") +
             tx("Elkjøp", 700_000, "2026-11-25") + tx("Gammel", 900_000, "2026-06-01")

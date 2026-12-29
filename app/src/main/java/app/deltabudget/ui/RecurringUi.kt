@@ -95,6 +95,7 @@ import app.deltabudget.snapshot
 import app.deltabudget.stillToCome
 import app.deltabudget.suggestRecurring
 import app.deltabudget.toDate
+import app.deltabudget.usualBudget
 import app.deltabudget.withRecurring
 import java.time.LocalDate
 import java.time.YearMonth
@@ -543,7 +544,7 @@ fun Rule.words() = listOfNotNull(text.trim().takeIf(String::isNotEmpty)?.let { "
 
 /** What including [due] will do, before it is done. */
 fun includeText(settings: Settings, due: Due, month: YearMonth): String {
-    val from = settings.budgetFor(month)
+    val from = settings.usualBudget(month)
     val rules = settings.keptOutBy(due)
     val amount = if (due.of.every == Period.MONTH) due.amount else due.perYear / 12
     return "Your monthly budget goes from ${money(from)} to ${money(from + amount)}, and ${money(amount)} of it is set aside. " +

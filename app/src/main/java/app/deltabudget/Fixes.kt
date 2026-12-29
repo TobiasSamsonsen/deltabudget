@@ -83,9 +83,22 @@ private fun Settings.nextMonth(due: Due, today: LocalDate): YearMonth {
 }
 
 /** Changes the budget by [amount] from [month] on. */
-private fun Settings.changing(month: YearMonth, amount: Long): Settings {
+internal fun Settings.changing(month: YearMonth, amount: Long): Settings {
     val from = budgets + ("$month" to budgetFor(month))
     return copy(budgets = from.mapValues { (m, budget) -> if (m >= "$month") maxOf(0, budget + amount) else budget })
+}
+
+/**
+ * The budget of a usual month. That of [month] can be another, if the setup was done after some of the bills in it were
+ * paid, and the usual one is then from the next.
+ */
+fun Settings.usualBudget(month: YearMonth): Long = budgets.filterKeys { it > "$month" }.maxByOrNull { it.key }?.value ?: budgetFor(month)
+
+/** Makes [amount] the usual budget. If that of [month] is another, it changes by as much. */
+fun Settings.withUsualBudget(month: YearMonth, amount: Long): Settings {
+    val by = amount - usualBudget(month)
+    val from = budgets + ("$month" to budgetFor(month))
+    return copy(budgets = from.mapValues { (m, budget) -> if (m < "$month") budget else (budget + by).takeIf { it > 0 } ?: amount })
 }
 
 /** Stops following [due]. With [lower] the budget no longer has room for it. */

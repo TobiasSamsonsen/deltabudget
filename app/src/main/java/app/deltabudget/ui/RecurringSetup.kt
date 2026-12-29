@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -42,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +55,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -84,6 +89,8 @@ import app.deltabudget.parseMoney
 import app.deltabudget.repo
 import app.deltabudget.snapshot
 import app.deltabudget.suggestRecurring
+import app.deltabudget.usualBudget
+import app.deltabudget.withRecurring
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
@@ -118,6 +125,8 @@ private data class Draft(
     val home: Long? = null,
     val declined: Set<String> = emptySet(),
     val makeRoom: Boolean? = null,
+    /** Instead of [makeRoom], to have [budget] for everything else. */
+    val newBudget: Boolean = false,
     val budget: String = "",
     val adding: Adding? = null,
 )
@@ -204,7 +213,7 @@ fun RecurringSetup(settings: Settings, ledger: Ledger, now: Long, from: Step, on
             key(draft.step, draft.adding?.at) {
                 val a = draft.adding
                 val choices = remember { candidates(settings, ledger, categorizer, today, items.map { it.shop }.toSet(), a?.isHome == true).take(SHOWN) }
-                val setup = Setup(items, draft.declined, draft.makeRoom == true, if (hasBudget) null else typedBudget)
+                val setup = Setup(items, draft.declined, draft.makeRoom == true, if (hasBudget && !draft.newBudget) null else typedBudget)
                 when {
                     a != null -> when (a.asks[a.at]) {
                         Ask.WHICH -> WhichStep(
@@ -234,7 +243,12 @@ fun RecurringSetup(settings: Settings, ledger: Ledger, now: Long, from: Step, on
                             onClose()
                         }
                     }
-                    draft.step == Step.BUDGET -> BudgetStep(settings, ledger, now, setup, draft.makeRoom, draft.budget, { draft = draft.copy(makeRoom = it) }, { draft = draft.copy(budget = it) }) { go(1) }
+                    draft.step == Step.BUDGET -> BudgetStep(
+                        settings, ledger, now, setup, draft.makeRoom, draft.newBudget, draft.budget,
+                        onRoom = { draft = draft.copy(makeRoom = it, newBudget = false) },
+                        onNew = { draft = draft.copy(makeRoom = null, newBudget = true) },
+                        onType = { draft = draft.copy(budget = it) },
+                    ) { go(1) }
                     else -> ReviewStep(settings, ledger, now, setup) { repo.finish(setup, today); onClose() }
                 }
             }
@@ -453,23 +467,25 @@ private fun WhenStep(a: Adding, last: Tx?, today: LocalDate, onChange: (Adding) 
 
 @Composable
 private fun BudgetStep(
-    settings: Settings, ledger: Ledger, now: Long, setup: Setup, makeRoom: Boolean?, typed: String, onRoom: (Boolean) -> Unit, onType: (String) -> Unit, onNext: () -> Unit,
+    settings: Settings, ledger: Ledger, now: Long, setup: Setup, makeRoom: Boolean?, isNew: Boolean, typed: String,
+    onRoom: (Boolean) -> Unit, onNew: () -> Unit, onType: (String) -> Unit, onNext: () -> Unit,
 ) {
-    val month = settings.monthOf(now.date())
-    val budget = settings.budgetFor(month)
+    val budget = settings.usualBudget(settings.monthOf(now.date()))
     val sum = monthly(setup.items)
+    val amount = parseMoney(typed)?.takeIf { it > 0 }
     if (budget == 0L) {
-        val amount = parseMoney(typed)?.takeIf { it > 0 }
         Page("How much do you want to spend on the rest?", "Food, fun, clothes and everything else in a month.", "Continue", enabled = amount != null, onNext = onNext) {
-            MoneyField(typed, onType, "For everything else", isError = typed.isNotBlank() && amount == null)
-            if (amount != null) Text("With ${money(sum)} for recurring payments, that is ${money(amount + sum)} a month in all.", style = MaterialTheme.typography.bodyLarge)
+            NewBudget(settings, ledger, now, setup, typed, amount, false, onType)
         }
         return
     }
-    fun perDay(room: Boolean) = setup.copy(makeRoom = room).applied(settings, ledger, now.date()).let { snapshot(it.settings.copy(setAside = true), it.ledger, now).perDay }
+    fun perDay(room: Boolean) = setup.copy(makeRoom = room, budget = null).applied(settings, ledger, now.date()).let { snapshot(it.settings.copy(setAside = true), it.ledger, now).perDay }
     val (with, without) = remember(settings, ledger, setup.items) { perDay(true) to perDay(false) }
+    // This month can have some left even so, if not all of them fall in it.
+    val isEnough = remember(settings, setup.items) { setup.items.fold(settings) { s, r -> s.withRecurring(r, now.date()) }.let { monthly(it.recurring) < budget } }
+    var justChosen by remember { mutableStateOf(false) }
     Page(
-        "Is your budget of ${money(budget)} meant to cover these?", "They come to ${money(sum)} a month.", "Continue", enabled = makeRoom != null, onNext = onNext,
+        "Is your budget of ${money(budget)} meant to cover these?", "They come to ${money(sum)} a month.", "Continue", enabled = if (isNew) amount != null else makeRoom != null, onNext = onNext,
     ) {
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Choice(
@@ -477,9 +493,37 @@ private fun BudgetStep(
                 control = { RadioButton(makeRoom == true, null) },
             ) { onRoom(true) }
             Choice(
-                "Yes, they are part of it", "The budget stays ${money(budget)}.\n" + if (without > 0) "You get ${money(without)} a day." else "But that leaves nothing for each day.",
+                "Yes, they are part of it", "The budget stays ${money(budget)}.\n" + if (isEnough && without > 0) "You get ${money(without)} a day." else "But that leaves nothing for each day.",
                 control = { RadioButton(makeRoom == false, null) },
             ) { onRoom(false) }
+            Choice("Set a new budget", "Choose how much to spend on everything else.", control = { RadioButton(isNew, null) }) {
+                justChosen = true
+                onNew()
+            }
+        }
+        if (isNew) NewBudget(settings, ledger, now, setup, typed, amount, justChosen, onType)
+    }
+}
+
+/** Asks for the budget for everything else, and tells what it comes to with the recurring payments. */
+@Composable
+private fun NewBudget(settings: Settings, ledger: Ledger, now: Long, setup: Setup, typed: String, amount: Long?, focus: Boolean, onType: (String) -> Unit) {
+    val field = remember { FocusRequester() }
+    if (focus) LaunchedEffect(Unit) { field.requestFocus() }
+    // What it comes to is to be seen above the keyboard.
+    val all = remember { BringIntoViewRequester() }
+    LaunchedEffect(amount) { if (amount != null) all.bringIntoView() }
+    Column(Modifier.bringIntoViewRequester(all), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        MoneyField(typed, onType, "For everything else, a month", Modifier.focusRequester(field), isError = typed.isNotBlank() && amount == null)
+        if (amount != null) {
+            val (total, perDay) = remember(settings, ledger, setup.items, amount) {
+                val done = setup.copy(budget = amount).applied(settings, ledger, now.date())
+                done.settings.usualBudget(settings.monthOf(now.date())) to snapshot(done.settings.copy(setAside = true), done.ledger, now).perDay
+            }
+            Text(
+                "You get ${money(perDay)} a day. With ${money(total - amount)} for recurring payments, the budget becomes ${money(total)}.",
+                style = MaterialTheme.typography.bodyLarge,
+            )
         }
     }
 }
@@ -507,7 +551,7 @@ private fun ReviewStep(settings: Settings, ledger: Ledger, now: Long, setup: Set
             val style = MaterialTheme.typography.bodyMedium
             val color = MaterialTheme.colorScheme.onSurfaceVariant
             Text("When one of them is paid, what you have left does not fall. If the price is different, only the difference counts.", style = style, color = color)
-            if (setup.makeRoom && done.settings.budgetFor(month) < budget * 9 / 10) Text("Some of them are not paid again this month, so the budget is lower until ${settings.title(month.plusMonths(1))}.", style = style, color = color)
+            if ((setup.makeRoom || setup.budget != null) && done.settings.budgetFor(month) < budget * 9 / 10) Text("Some of them are not paid again this month, so the budget is lower until ${settings.title(month.plusMonths(1))}.", style = style, color = color)
             if (done.removedRules.isNotEmpty()) Text(
                 "These are no longer excluded: " + done.removedRules.joinToString { it.words() } + ". Other payments that matched will count from now on.", style = style, color = color,
             )

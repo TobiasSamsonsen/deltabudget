@@ -13,7 +13,7 @@ data class Setup(
     val declined: Set<String> = emptySet(),
     /** Whether the budget is to grow by [items], since it was meant for everything else. */
     val makeRoom: Boolean,
-    /** The budget for everything else, when there was none. */
+    /** A new budget for everything else. All recurring payments come on top, also those from before. */
     val budget: Long? = null,
 )
 
@@ -22,7 +22,10 @@ class Applied(val settings: Settings, val ledger: Ledger, val counted: List<Tx>,
 
 fun Setup.applied(settings: Settings, ledger: Ledger, today: LocalDate): Applied {
     val month = settings.monthOf(today)
-    var new = if (budget == null) settings else settings.withBudget(month, budget)
+    var new = if (budget == null) settings else settings.copy(
+        // In the place of any that has been made for later months.
+        budgets = settings.budgets.filterKeys { it < "$month" } + ("$month" to budget), recurring = settings.recurring.map { it.copy(raised = 0) },
+    )
     for (r in items) new = new.withRecurring(r, today)
     new = new.copy(notRecurring = new.notRecurring + (declined - items.map { it.shop }.toSet()), recurringAsked = true)
 
@@ -34,7 +37,10 @@ fun Setup.applied(settings: Settings, ledger: Ledger, today: LocalDate): Applied
     val counted = dues.flatMap { it.payments }.filter { it.status == Status.EXCLUDED && settings.monthOf(it.time.toDate()) >= month }
     val changed = counted.map { it.id }.toSet()
     val after = if (changed.isEmpty()) ledger else Ledger(ledger.txs.map { if (it.id in changed) it.copy(status = Status.COUNTED) else it })
-    if (makeRoom || budget != null) new = new.withRoomFor(dues, settings, after, today)
+    if (budget != null) {
+        val all = due(new, after, Categorizer(new, after), today).filter { it.of.id in ids || it.counts && !it.isLost }
+        new = new.withRoomFor(all, settings.copy(recurring = emptyList()), after, today)
+    } else if (makeRoom) new = new.withRoomFor(dues, settings, after, today)
     return Applied(new, after, counted, rules)
 }
 
