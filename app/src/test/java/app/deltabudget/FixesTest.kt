@@ -337,7 +337,11 @@ class FixesTest {
         val with = months.sumOf { m -> monthResult(s, l, end, m) }
         val without = months.sumOf { m -> monthResult(s.copy(setAside = false), l, end, m) }
         val moved = l.counted.sumOf { tx -> (if (b.time(tx) > end) tx.net() else 0L) - (if (tx.time > end) tx.net() else 0L) }
-        assertEquals("Nothing is lost", without - saved + moved, with)
+        // In the first month, bills are taken from all of its budget, and not from only the part that counts
+        val first = months.last()
+        val before = maxOf(0, s.startDay - s.firstDay(first).toEpochDay())
+        val whole = b.of(first).total.toDouble() * before / s.daysIn(first)
+        assertEquals("Nothing is lost", without - saved + moved + whole, with.toDouble(), if (before == 0L) 0.0 else 2.0)
     }
 
     private fun monthResult(s: Settings, l: Ledger, end: Long, month: YearMonth) = snapshot(s.copy(carryOver = false), l, end, month).result

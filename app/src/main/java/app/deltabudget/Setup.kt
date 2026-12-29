@@ -66,11 +66,10 @@ private fun Settings.withRoomFor(dues: List<Due>, before: Settings, ledger: Ledg
     // As if it was always on, so that the budget is right if it is turned on later.
     fun aside(s: Settings) = Bills(s.copy(setAside = true), ledger, today, zone).needed(month)
     val now = aside(this) - aside(copy(recurring = before.recurring))
-    val counted = firstDay(next).toEpochDay() - maxOf(firstDay(month).toEpochDay(), startDay)
     val each = dues.associate { it.of.id to it.perYear / 12 }
     val later = dues.sumOf { it.perYear } / 12
     val from = budgetFor(next)
-    return copy(budgets = keptBefore(month)).withBudget(month, budgetFor(month) + if (counted > 0) (now * daysIn(month) + counted - 1) / counted else 0).let { s ->
+    return copy(budgets = keptBefore(month)).withBudget(month, budgetFor(month) + now).let { s ->
         s.copy(
             budgets = s.budgets + s.budgets.filterKeys { it > "$month" }.mapValues { it.value + later } + if ("$next" in budgets) emptyMap() else mapOf("$next" to from + later),
             recurring = s.recurring.map { r -> each[r.id]?.let { r.copy(raised = it) } ?: r },

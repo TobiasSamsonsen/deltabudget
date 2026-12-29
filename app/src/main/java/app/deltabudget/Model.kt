@@ -216,6 +216,8 @@ data class Settings(
     val notRecurring: Set<String> = emptySet(),
     /** Payments the user has said which [recurring] they are, by id, or [NONE]. Also those that took the place of a planned one. */
     val belongs: Map<Long, Long> = emptyMap(),
+    /** False from before 1.6.4, when the budget of the first month was made larger to have room for the bills; see [withBillsFirst]. */
+    val billsFirst: Boolean = false,
 ) {
     fun budgetFor(month: YearMonth): Long =
         budgets.filterKeys { it <= month.toString() }.maxByOrNull { it.key }?.value

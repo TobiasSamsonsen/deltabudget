@@ -155,6 +155,54 @@ class SetupTest {
         assertEquals(listOf(december to 5L), base.copy(budgets = mapOf("2026-10" to 1L, "2026-12" to 5L, "2027-01" to 7L)).replacedAfter(december.minusMonths(1), 7L))
     }
 
+    /** Rent and more, in a month from the 15th that is only counted from the 28th. */
+    private val late = Settings(
+        budgets = mapOf("2026-12" to 1_161_600L), startDay = LocalDate.of(2026, 12, 28).toEpochDay(), monthStart = 15,
+        recurring = listOf(item("Rent", 638_500, "2027-01-01"), item("Music", 7_500, "2027-01-09"), item("Cloud", 25_900, "2027-04-24", Period.YEAR), item("Tools", 274_800, "2027-11-25", Period.YEAR)),
+    )
+
+    @Test fun billsInAMonthThatPartlyCounts() {
+        val day = LocalDate.of(2026, 12, 29)
+        val paid = Ledger(listOf(tx("Vipps", 16_640, "2026-12-29")))
+        val s = snapshot(late, paid, at(day))
+        // As much a day as in the months after, and not nothing
+        assertEquals(15_700.0, s.perDay.toDouble(), 100.0)
+        assertEquals(2 * s.perDay - 16_640.0, s.delta.toDouble(), 2.0)
+        assertEquals(s.delta, deltas(late, paid, at(day), december).last().delta)
+        // When all is paid, the rest is for the days that count
+        val end = at(LocalDate.of(2027, 1, 14))
+        val all = Ledger(listOf(tx("Rent", 638_500, "2027-01-01"), tx("Music", 7_500, "2027-01-09")))
+        assertEquals(18.0 * s.perDay, snapshot(late, all, end).result.toDouble(), 40.0)
+    }
+
+    @Test fun aFirstMonthThatWasRaised() {
+        val day = LocalDate.of(2026, 12, 29)
+        fun on(s: Settings) = snapshot(s, none, at(day))
+        // One that was not is left alone
+        assertEquals(late.copy(billsFirst = true), late.withBillsFirst(none, day))
+        // One that was, by the setup before 1.6.4 or by hand, gets what it was meant to
+        val raised = late.copy(budgets = mapOf("2026-12" to 1_651_400L, "2027-01" to 1_161_600L))
+        val new = raised.withBillsFirst(none, day)
+        assertEquals(on(late).perDay.toDouble(), on(new).perDay.toDouble(), 150.0)
+        assertEquals(1_161_600L, new.budgetFor(december.plusMonths(1)))
+        assertEquals(new, new.withBillsFirst(none, day))
+        // Rent that is not paid again in the first month, and one from its first day
+        val r = kotlin.random.Random(3)
+        repeat(300) {
+            val start = LocalDate.of(2026, 12, r.nextInt(1, 32))
+            val now = LocalDate.of(2026, 12, 31)
+            val items = List(r.nextInt(1, 4)) { item("Bill$it", r.nextLong(10_000, 900_000), "${LocalDate.of(2026, 12, 31).plusDays(r.nextLong(0, 31))}") }
+            val rest = r.nextLong(200_000, 2_000_000)
+            val done = Setup(items, makeRoom = true).applied(Settings(budgets = mapOf("2026-12" to rest), startDay = start.toEpochDay()), none, now).settings
+            assertEquals(rest / 31, on(done).perDay)
+            assertEquals(done.copy(billsFirst = true), done.copy(billsFirst = true).withBillsFirst(none, now))
+            val needed = done.budgetFor(december) - rest
+            val counted = 32L - start.dayOfMonth
+            val old = done.copy(budgets = done.budgets + ("2026-12" to rest + (needed * 31 + counted - 1) / counted))
+            assertEquals(rest.toDouble(), old.withBillsFirst(none, now).budgetFor(december).toDouble() - needed, 1.0)
+        }
+    }
+
     @Test fun whatCannotBeAMonth() {
         val bad = base.copy(budgets = base.budgets + mapOf("x" to 5L, "2026-12" to -5L), carryResets = setOf("", "2026-12"), monthStart = 40, startDay = -3)
         assertEquals(base.copy(carryResets = setOf("2026-12"), monthStart = 28, startDay = 0), bad.repaired())

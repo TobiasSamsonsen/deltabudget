@@ -43,7 +43,7 @@ class Bills(private val settings: Settings, private val ledger: Ledger, today: L
     /** If the budget is not enough for all, each gets its share of what there is. */
     private fun share(month: YearMonth, bill: Bill): Long {
         val needed = needed(month)
-        val budget = total(settings, month, zone)
+        val budget = settings.budgetFor(month)
         return if (needed > budget) scaled(bill.part(month), budget, needed) else bill.part(month)
     }
 

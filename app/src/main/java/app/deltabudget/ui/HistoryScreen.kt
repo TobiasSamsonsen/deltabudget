@@ -233,7 +233,10 @@ private fun CorrectDialog(settings: Settings, ledger: Ledger, now: Long, month: 
                         listOfNotNull("${replaced.size - SHOWN} more".takeIf { replaced.size > SHOWN })).joinToString(", ") + ".",
                 )
                 val start = LocalDate.ofEpochDay(settings.startDay)
-                if (month == settings.firstMonth && start > settings.firstDay(month)) Text("Only the part of it from ${start.inSentence()} counts. You can change that day in Settings.")
+                if (month == settings.firstMonth && start > settings.firstDay(month)) Text(
+                    "Only the days from ${start.inSentence()} count, which you can change in Settings." +
+                        if (settings.setAside && settings.recurring.isNotEmpty()) " Recurring payments are taken from the whole budget first." else "",
+                )
                 if (month < settings.monthOf(now.date())) {
                     val result = remember(new, ledger, now) { snapshot(new, ledger, now, month).result }
                     Text("The month ends at ${money(result, sign = true)}.")

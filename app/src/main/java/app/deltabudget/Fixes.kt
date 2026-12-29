@@ -2,6 +2,7 @@ package app.deltabudget
 
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import kotlin.math.abs
 
 // What the user can do when the app has got a recurring payment wrong. It always goes before what the app thinks.
@@ -78,8 +79,9 @@ fun choices(due: Due, ledger: Ledger): List<Tx> {
 private fun Settings.nextMonth(due: Due, today: LocalDate): YearMonth {
     val month = monthOf(today)
     val isPaid = due.payments.any { monthOf(due.days[it.id] ?: it.time.toDate()) >= month }
-    // The month of the start has only part of its budget.
-    return if (isPaid || startDay > firstDay(month).toEpochDay()) month.plusMonths(1) else month
+    // The month of the start does not have room for those from before it.
+    val isBefore = startDay > firstDay(month).toEpochDay() && monthOf(due.next) != month
+    return if (isPaid || isBefore) month.plusMonths(1) else month
 }
 
 /** The first month that counts, which may do so from a day within it. */
@@ -112,6 +114,27 @@ fun Settings.carryingInto(month: YearMonth, carry: Boolean) = copy(carryResets =
 fun Settings.emptyMonths(ledger: Ledger, today: LocalDate): List<YearMonth> {
     val used = ledger.counted.map { monthOf(it.time.toDate()) }.toSet()
     return generateSequence(firstMonth) { it.plusMonths(1) }.takeWhile { it < monthOf(today) }.filter { it !in used }.toList()
+}
+
+/**
+ * Before 1.6.4 bills were taken from only the part of the first month's budget that counts, so the setup made that
+ * budget larger than it had to be. That is taken back, unless it was never done or the user has set another since: what
+ * leaves about as much for the rest as the month after is what was meant.
+ */
+fun Settings.withBillsFirst(ledger: Ledger, today: LocalDate): Settings {
+    // Not while the clock is wrong.
+    if (billsFirst || today.toEpochDay() < startDay) return this
+    val done = copy(billsFirst = true)
+    val month = firstMonth
+    val next = month.plusMonths(1)
+    val counted = firstDay(next).toEpochDay() - startDay
+    if (recurring.isEmpty() || counted >= daysIn(month)) return done
+    val on = copy(setAside = true)
+    val needed = Bills(on, ledger, today, ZoneId.systemDefault()).needed(month)
+    val usual = budgetFor(next) - due(on, ledger, Categorizer(on, ledger), today).filter { it.counts && !it.isLost }.sumOf { it.perYear } / 12
+    val budget = budgetFor(month)
+    val rest = budget - scaled(needed, daysIn(month).toLong(), counted)
+    return if (rest > 0 && abs(rest - usual) < abs(budget - needed - usual)) done.correcting(month, rest + needed, false) else done
 }
 
 /** Changes the budget by [amount] from [month] on. */

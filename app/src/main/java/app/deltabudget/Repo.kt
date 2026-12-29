@@ -36,8 +36,11 @@ class Repo(private val context: Context) {
     val settings: StateFlow<Settings> = _settings.asStateFlow()
 
     private fun loadSettings(): Settings =
-        prefs.getString("json", null)?.let { json.decodeFromString<Settings>(it).repaired() }
-            ?: Settings(startDay = LocalDate.now().toEpochDay()).also(::save)
+        prefs.getString("json", null)?.let { json.decodeFromString<Settings>(it).repaired() }?.let { old -> billsFirst(old).also { if (it != old) save(it) } }
+            ?: Settings(startDay = LocalDate.now().toEpochDay(), billsFirst = true).also(::save)
+
+    /** Whatever goes wrong with it, the app must open. */
+    private fun billsFirst(s: Settings) = runCatching { s.withBillsFirst(ledger.value, LocalDate.now()) }.getOrElse { s.copy(billsFirst = true) }
 
     private fun save(s: Settings) = prefs.edit { putString("json", json.encodeToString(s)) }
 
@@ -276,7 +279,7 @@ class Repo(private val context: Context) {
         db.replaceAll(backup.payments)
         _ledger.value = Ledger(db.all())
         // It is in a file, or it could not have been restored.
-        update { backup.settings.copy(lastBackup = System.currentTimeMillis()) }
+        update { billsFirst(backup.settings).copy(lastBackup = System.currentTimeMillis()) }
     }
 
     /** What was last done to a category, or removed, for the user to undo or extend. */

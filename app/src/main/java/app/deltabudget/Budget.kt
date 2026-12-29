@@ -93,22 +93,20 @@ private fun released(settings: Settings, now: Long, month: YearMonth, zone: Zone
     }
 }
 
-/** All that [month] releases. Less than its budget if the app was installed during it. */
-internal fun total(settings: Settings, month: YearMonth, zone: ZoneId) =
-    released(settings, settings.firstDay(month.plusMonths(1)).startMillis(zone), month, zone)
-
 /** [a] · [b] / [c], also when the product is too large for a Long. */
 internal fun scaled(a: Long, b: Long, c: Long, rounding: Long = 0): Long =
     if (abs(a) < Int.MAX_VALUE && abs(b) < Int.MAX_VALUE) (a * b + rounding) / c
     else ((a.toBigInteger() * b.toBigInteger() + rounding.toBigInteger()) / c.toBigInteger()).toLong()
 
-/** What is left of [amount], a part of [total], when what is [aside] is taken evenly off all of it. [amount] is rounded down already. */
-private fun without(aside: Long, amount: Long, total: Long) = if (total == 0L) amount else scaled(amount, total - aside, total, total / 2)
+/**
+ * What is left of [amount], a part of [budget], when what is [aside] is taken evenly off all of it. [amount] is rounded
+ * down already. In a month that only partly counts, bills are paid in full even so, so they are taken from the whole budget.
+ */
+private fun without(aside: Long, amount: Long, budget: Long) = if (budget == 0L) amount else scaled(amount, budget - aside, budget, budget / 2)
 
 private fun monthAlone(settings: Settings, ledger: Ledger, now: Long, month: YearMonth, zone: ZoneId): Snapshot {
     val budget = settings.budgetFor(month)
     val bills = bills(settings, ledger, now.toDate(zone), zone)
-    val total = total(settings, month, zone)
     val aside = bills.of(month)
     val window = settings.window(month, zone)
     val counted = ledger.counted.filter { bills.time(it) in window }
@@ -116,10 +114,10 @@ private fun monthAlone(settings: Settings, ledger: Ledger, now: Long, month: Yea
     return Snapshot(
         month = month,
         monthBudget = budget,
-        allowance = without(aside.total, released(settings, now, month, zone), total),
+        allowance = without(aside.total, released(settings, now, month, zone), budget),
         spent = counted.sumOf(Tx::net),
         spentToday = counted.filter { bills.time(it).toDate(zone) == today }.sumOf { it.net() - aside.covers(it) },
-        perDay = without(aside.total, budget, total) / settings.daysIn(month),
+        perDay = (budget - aside.total) / settings.daysIn(month),
         mode = settings.mode,
         setAside = aside.total,
         covered = counted.sumOf(aside::covers),
@@ -141,7 +139,7 @@ fun deltas(settings: Settings, ledger: Ledger, now: Long, month: YearMonth, zone
     val window = settings.window(month, zone)
     if (window.isEmpty() || now < window.first) return emptyList()
     val bills = bills(settings, ledger, now.toDate(zone), zone)
-    val all = total(settings, month, zone)
+    val budget = settings.budgetFor(month)
     val aside = bills.of(month)
     val days = ledger.counted.filter { bills.time(it) in window }.groupBy { bills.time(it).toDate(zone) }
     val covered = days.mapValues { (_, txs) -> txs.sumOf(aside::covers) }
@@ -156,7 +154,7 @@ fun deltas(settings: Settings, ledger: Ledger, now: Long, month: YearMonth, zone
         val end = day.plusDays(1).startMillis(zone)
         // At midnight itself, a whole new day has been added in one go.
         val at = minOf(now, if (settings.mode == Mode.DAILY) end - 1 else end)
-        DayDelta(day, without(aside.total, released(settings, at, month, zone), all) - total, spent, covered[day] ?: 0)
+        DayDelta(day, without(aside.total, released(settings, at, month, zone), budget) - total, spent, covered[day] ?: 0)
     }.toList()
 }
 
