@@ -13,12 +13,15 @@ data class Setup(
     val declined: Set<String> = emptySet(),
     /** Whether the budget is to grow by [items], since it was meant for everything else. */
     val makeRoom: Boolean,
-    /** A new budget for everything else. All recurring payments come on top, also those from before. */
+    /** A new budget for a month, which is to cover all recurring payments, also those from before. */
     val budget: Long? = null,
 )
 
-/** What a [Setup] leads to. [counted] are payments that were excluded, but are now part of the budget. */
-class Applied(val settings: Settings, val ledger: Ledger, val counted: List<Tx>, val removedRules: List<Rule>)
+/**
+ * What a [Setup] leads to. [counted] are payments that were excluded, but are now part of the budget. [covered] is what
+ * a new budget has to cover each month.
+ */
+class Applied(val settings: Settings, val ledger: Ledger, val counted: List<Tx>, val removedRules: List<Rule>, val covered: Long = 0)
 
 fun Setup.applied(settings: Settings, ledger: Ledger, today: LocalDate): Applied {
     val month = settings.monthOf(today)
@@ -37,11 +40,14 @@ fun Setup.applied(settings: Settings, ledger: Ledger, today: LocalDate): Applied
     val counted = dues.flatMap { it.payments }.filter { it.status == Status.EXCLUDED && settings.monthOf(it.time.toDate()) >= month }
     val changed = counted.map { it.id }.toSet()
     val after = if (changed.isEmpty()) ledger else Ledger(ledger.txs.map { if (it.id in changed) it.copy(status = Status.COUNTED) else it })
+    var covered = 0L
     if (budget != null) {
         val all = due(new, after, Categorizer(new, after), today).filter { it.of.id in ids || it.counts && !it.isLost }
-        new = new.withRoomFor(all, settings.copy(recurring = emptyList()), after, today)
+        covered = all.sumOf { it.perYear } / 12
+        // Starts from what is left for the rest, as not all of them have to fall in this month.
+        if (budget > covered) new = new.withBudget(month, budget - covered).withRoomFor(all, settings.copy(recurring = emptyList()), after, today)
     } else if (makeRoom) new = new.withRoomFor(dues, settings, after, today)
-    return Applied(new, after, counted, rules)
+    return Applied(new, after, counted, rules, covered)
 }
 
 /** What [items] come to in a month, on average. */

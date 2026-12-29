@@ -46,9 +46,9 @@ class SetupTest {
         assertEquals(10_000L, s.on(LocalDate.of(2027, 1, 5)).perDay)
         // Installed today
         val new = Settings(startDay = today.toEpochDay())
-        val first = rent.copy(budget = 310_000).applied(new, none, today)
+        val first = rent.copy(budget = 1_210_000).applied(new, none, today)
         assertEquals(listOf(10_000L, 10_000L), listOf(today, LocalDate.of(2027, 1, 5)).map { first.on(it).perDay })
-        val soon = Setup(listOf(item("Rent", 900_000, "2026-12-20")), makeRoom = true, budget = 310_000).applied(new, none, today)
+        val soon = Setup(listOf(item("Rent", 900_000, "2026-12-20")), makeRoom = true, budget = 1_210_000).applied(new, none, today)
         assertEquals(10_000L.toDouble(), soon.on(today).perDay.toDouble(), 1.0)
         assertEquals(10_000L, soon.on(LocalDate.of(2027, 1, 1)).perDay)
         // A yearly one is spread over the budgets of the year, but over fewer months the first time
@@ -102,13 +102,17 @@ class SetupTest {
         // The rent for December is paid already, so January has a budget of its own
         val first = Setup(listOf(item("Rent", 900_000, "2027-01-01")), makeRoom = true).applied(base, none, today)
         assertEquals(listOf(310_000L, 310_000L, 1_210_000L, 1_210_000L), budgets(first.settings))
-        // 200 kr a day for the rest, whatever the budget was. Rent from before comes on top as well, but earlier months are left alone
+        // It covers rent from before as well, which leaves 200 kr a day whatever the budget was. Earlier months are left alone
         for (from in listOf(first.settings, first.settings.withUsualBudget(december, 2_000_000))) {
-            val s = Setup(listOf(item("Phone", 40_000, "2026-12-15")), makeRoom = false, budget = 620_000).applied(from, first.ledger, today)
+            val s = Setup(listOf(item("Phone", 40_000, "2026-12-15")), makeRoom = false, budget = 1_560_000).applied(from, first.ledger, today)
             assertEquals(listOf(310_000L, 660_000L, 1_560_000L, 1_560_000L), budgets(s.settings))
             assertEquals(20_000L, s.on(today).perDay)
             assertEquals(20_000L, snapshot(s.settings, Ledger(listOf(tx("Phone", 40_000, "2026-12-15"))), at(LocalDate.of(2027, 1, 5))).perDay)
             assertEquals(listOf(900_000L, 40_000L), s.settings.recurring.map { it.raised })
+            assertEquals(940_000L, s.covered)
+            // One that does not cover them is not made larger
+            val low = Setup(listOf(item("Phone", 40_000, "2026-12-15")), makeRoom = false, budget = 500_000).applied(from, first.ledger, today)
+            assertEquals(listOf(310_000L, 500_000L, 500_000L, 500_000L), budgets(low.settings))
         }
     }
 

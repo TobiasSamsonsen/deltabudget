@@ -73,6 +73,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.deltabudget.Applied
 import app.deltabudget.Ledger
 import app.deltabudget.Period
 import app.deltabudget.R
@@ -125,7 +126,7 @@ private data class Draft(
     val home: Long? = null,
     val declined: Set<String> = emptySet(),
     val makeRoom: Boolean? = null,
-    /** Instead of [makeRoom], to have [budget] for everything else. */
+    /** Instead of [makeRoom], to have [budget] for all of it. */
     val newBudget: Boolean = false,
     val budget: String = "",
     val adding: Adding? = null,
@@ -473,9 +474,11 @@ private fun BudgetStep(
     val budget = settings.usualBudget(settings.monthOf(now.date()))
     val sum = monthly(setup.items)
     val amount = parseMoney(typed)?.takeIf { it > 0 }
+    val new = remember(settings, ledger, setup.items, amount) { amount?.let { setup.copy(budget = it).applied(settings, ledger, now.date()) } }
+    val isValid = amount != null && new != null && amount > new.covered
     if (budget == 0L) {
-        Page("How much do you want to spend on the rest?", "Food, fun, clothes and everything else in a month.", "Continue", enabled = amount != null, onNext = onNext) {
-            NewBudget(settings, ledger, now, setup, typed, amount, false, onType)
+        Page("What is your budget for a month?", "For everything, also rent and bills. You can write your salary.", "Continue", enabled = isValid, onNext = onNext) {
+            NewBudget(now, typed, amount, new, false, onType)
         }
         return
     }
@@ -485,7 +488,7 @@ private fun BudgetStep(
     val isEnough = remember(settings, setup.items) { setup.items.fold(settings) { s, r -> s.withRecurring(r, now.date()) }.let { monthly(it.recurring) < budget } }
     var justChosen by remember { mutableStateOf(false) }
     Page(
-        "Is your budget of ${money(budget)} meant to cover these?", "They come to ${money(sum)} a month.", "Continue", enabled = if (isNew) amount != null else makeRoom != null, onNext = onNext,
+        "Is your budget of ${money(budget)} meant to cover these?", "They come to ${money(sum)} a month.", "Continue", enabled = if (isNew) isValid else makeRoom != null, onNext = onNext,
     ) {
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Choice(
@@ -496,32 +499,32 @@ private fun BudgetStep(
                 "Yes, they are part of it", "The budget stays ${money(budget)}.\n" + if (isEnough && without > 0) "You get ${money(without)} a day." else "But that leaves nothing for each day.",
                 control = { RadioButton(makeRoom == false, null) },
             ) { onRoom(false) }
-            Choice("Set a new budget", "Choose how much to spend on everything else.", control = { RadioButton(isNew, null) }) {
+            Choice("Set a new budget", "For everything, also these. You can write your salary.", control = { RadioButton(isNew, null) }) {
                 justChosen = true
                 onNew()
             }
         }
-        if (isNew) NewBudget(settings, ledger, now, setup, typed, amount, justChosen, onType)
+        if (isNew) NewBudget(now, typed, amount, new, justChosen, onType)
     }
 }
 
-/** Asks for the budget for everything else, and tells what it comes to with the recurring payments. */
+/** Asks for the budget for a month, and tells what [new], which it leads to, leaves for each day. */
 @Composable
-private fun NewBudget(settings: Settings, ledger: Ledger, now: Long, setup: Setup, typed: String, amount: Long?, focus: Boolean, onType: (String) -> Unit) {
+private fun NewBudget(now: Long, typed: String, amount: Long?, new: Applied?, focus: Boolean, onType: (String) -> Unit) {
     val field = remember { FocusRequester() }
     if (focus) LaunchedEffect(Unit) { field.requestFocus() }
     // What it comes to is to be seen above the keyboard.
     val all = remember { BringIntoViewRequester() }
     LaunchedEffect(amount) { if (amount != null) all.bringIntoView() }
+    val isTooLow = amount != null && new != null && amount <= new.covered
     Column(Modifier.bringIntoViewRequester(all), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        MoneyField(typed, onType, "For everything else, a month", Modifier.focusRequester(field), isError = typed.isNotBlank() && amount == null)
-        if (amount != null) {
-            val (total, perDay) = remember(settings, ledger, setup.items, amount) {
-                val done = setup.copy(budget = amount).applied(settings, ledger, now.date())
-                done.settings.usualBudget(settings.monthOf(now.date())) to snapshot(done.settings.copy(setAside = true), done.ledger, now).perDay
-            }
+        MoneyField(typed, onType, "Budget for a month", Modifier.focusRequester(field), isError = typed.isNotBlank() && amount == null)
+        if (new != null) {
+            val covered = money(new.covered)
+            val perDay = remember(new) { snapshot(new.settings.copy(setAside = true), new.ledger, now).perDay }
             Text(
-                "You get ${money(perDay)} a day. With ${money(total - amount)} for recurring payments, the budget becomes ${money(total)}.",
+                // Not as an error, since it is too low until all of it is written.
+                if (isTooLow) "It has to be more than $covered, which the recurring payments come to." else "You get ${money(perDay)} a day, after $covered a month for recurring payments.",
                 style = MaterialTheme.typography.bodyLarge,
             )
         }
