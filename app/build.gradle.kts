@@ -13,8 +13,8 @@ android {
         // 31 is the first release with the Material You system colours the widget is themed with.
         minSdk = 31
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.6.5"
+        versionCode = 13
+        versionName = "1.7"
     }
     // Set in ~/.gradle/gradle.properties, never in the repository. Without it, the debug key is used.
     val releaseStore = providers.gradleProperty("deltaBudget.storeFile").orNull
