@@ -30,8 +30,10 @@ data class Snapshot(
     val mode: Mode,
     /** What the months before left behind; negative when they were overspent. */
     val carried: Long = 0,
-    /** Kept for recurring payments, paid or not; see [Bills]. */
+    /** Kept for recurring payments, paid or not, and for purchases that are spread; see [Bills]. */
     val setAside: Long = 0,
+    /** What of [setAside] is for purchases that are spread. */
+    val spread: Long = 0,
     /** What of [spent] was paid from what is [setAside]. */
     val covered: Long = 0,
 ) {
@@ -108,19 +110,19 @@ private fun monthAlone(settings: Settings, ledger: Ledger, now: Long, month: Yea
     val budget = settings.budgetFor(month)
     val bills = bills(settings, ledger, now.toDate(zone), zone)
     val aside = bills.of(month)
-    val window = settings.window(month, zone)
-    val counted = ledger.counted.filter { bills.time(it) in window }
+    val counted = bills.portions(month)
     val today = now.toDate(zone)
     return Snapshot(
         month = month,
         monthBudget = budget,
         allowance = without(aside.total, released(settings, now, month, zone), budget),
-        spent = counted.sumOf(ledger::net),
-        spentToday = counted.filter { bills.time(it).toDate(zone) == today }.sumOf { ledger.net(it) - aside.covers(it) },
+        spent = counted.sumOf { it.amount },
+        spentToday = counted.filter { it.time.toDate(zone) == today }.sumOf { it.amount - aside.covers(it.tx) },
         perDay = (budget - aside.total) / settings.daysIn(month),
         mode = settings.mode,
         setAside = aside.total,
-        covered = counted.sumOf(aside::covers),
+        spread = aside.spread,
+        covered = counted.sumOf { aside.covers(it.tx) },
     )
 }
 
@@ -141,9 +143,9 @@ fun deltas(settings: Settings, ledger: Ledger, now: Long, month: YearMonth, zone
     val bills = bills(settings, ledger, now.toDate(zone), zone)
     val budget = settings.budgetFor(month)
     val aside = bills.of(month)
-    val days = ledger.counted.filter { bills.time(it) in window }.groupBy { bills.time(it).toDate(zone) }
-    val covered = days.mapValues { (_, txs) -> txs.sumOf(aside::covers) }
-    val perDay = days.mapValues { (day, txs) -> txs.sumOf(ledger::net) - covered.getValue(day) }
+    val days = bills.portions(month).groupBy { it.time.toDate(zone) }
+    val covered = days.mapValues { (_, all) -> all.sumOf { aside.covers(it.tx) } }
+    val perDay = days.mapValues { (day, all) -> all.sumOf { it.amount } - covered.getValue(day) }
     val last = minOf(now, window.last).toDate(zone)
     // A payment can have a time ahead of now if the clock was changed. It counts already, so it belongs to the last day.
     val later = perDay.filterKeys { it > last }.values.sum()

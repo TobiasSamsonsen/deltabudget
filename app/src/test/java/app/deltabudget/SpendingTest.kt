@@ -32,7 +32,7 @@ class SpendingTest {
 
     private fun down(settings: Settings, txs: List<Tx>, month: YearMonth = nov): Breakdown {
         val ledger = Ledger(txs)
-        val b = breakdown(ledger, Categorizer(settings, ledger), settings.window(month), ledger::time)
+        val b = breakdown(bills(settings, ledger, at(11, 20).toDate(), ZoneId.systemDefault()), Categorizer(settings, ledger), settings.window(month))
         // Whatever the payments, the breakdown is of what the budget says was spent.
         assertEquals(snapshot(settings, ledger, at(11, 20), month).spent, b.total)
         return b
@@ -156,8 +156,8 @@ class SpendingTest {
     }
 
     @Test fun export() {
-        val rows = csv(Ledger(listOf(buy(1, "KIWI", 500, parts = arrayOf(Part("alcohol", 200))), get(2, 100)))).trim().split("\r\n")
-        assertEquals("\"Groceries\";\"Groceries 3,00 + Alcohol 2,00\"", rows[1].split(';').takeLast(2).joinToString(";"))
-        assertEquals("\"\";\"\"", rows[2].split(';').takeLast(2).joinToString(";"))
+        val rows = csv(Ledger(listOf(buy(1, "KIWI", 500, parts = arrayOf(Part("alcohol", 200))).copy(months = 6), get(2, 100)))).trim().split("\r\n")
+        assertEquals("\"Groceries\";\"Groceries 3,00 + Alcohol 2,00\";6", rows[1].split(';').takeLast(3).joinToString(";"))
+        assertEquals("\"\";\"\";", rows[2].split(';').takeLast(3).joinToString(";"))
     }
 }

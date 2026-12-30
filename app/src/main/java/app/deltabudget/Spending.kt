@@ -56,9 +56,8 @@ class Categorizer(val settings: Settings, val ledger: Ledger) {
         return shares.groupBy { it.category }.map { (id, s) -> Share(id, s.sumOf { it.amount }) }.filter { it.amount != 0L }
     }
 
-    /** What the payment cost, divided. Paybacks come off every part alike. The shares always add up. */
-    fun cost(tx: Tx): List<Share> {
-        val total = if (tx.incoming) -tx.amount else ledger.cost(tx)
+    /** What the payment cost, or [total] of it, divided. Paybacks come off every part alike. The shares always add up. */
+    fun cost(tx: Tx, total: Long = ledger.net(tx)): List<Share> {
         val shares = split(tx)
         if (shares.size == 1) return listOf(shares[0].copy(amount = total))
         var before = 0L
@@ -69,6 +68,10 @@ class Categorizer(val settings: Settings, val ledger: Ledger) {
             Share(s.category, until - given).also { given = until }
         }
     }
+
+    /** The same for a part of it that counts in one month. The parts add up in each category as well. */
+    fun cost(p: Portion): List<Share> =
+        cost(p.tx, p.before + p.amount).zip(cost(p.tx, p.before)) { until, before -> until.copy(amount = until.amount - before.amount) }
 
     private val purchases by lazy { ledger.txs.filter(Ledger::isPurchase) }
 
@@ -119,16 +122,16 @@ data class Breakdown(val categories: List<CategoryTotal>, val received: List<Tx>
     operator fun get(id: String?) = categories.find { it.id == id }
 }
 
-/** What the money that counts within [time] went to, the most expensive first. [counts] is when each does; see [Bills.time]. */
-fun breakdown(ledger: Ledger, categorizer: Categorizer, time: LongRange, counts: (Tx) -> Long): Breakdown {
+/** What the money that counts within [time] went to, the most expensive first. */
+fun breakdown(bills: Bills, categorizer: Categorizer, time: LongRange): Breakdown {
     // Money that pays back a purchase is already taken off its cost.
-    val (income, rest) = ledger.counted.filter { counts(it) in time }
-        .partition(categorizer::isIncome)
-    val categories = rest.flatMap { tx -> categorizer.cost(tx).map { it.category to Entry(tx, it.amount) } }
+    val (income, rest) = bills.portions.filter { it.time in time }
+        .partition { categorizer.isIncome(it.tx) }
+    val categories = rest.flatMap { p -> categorizer.cost(p).map { it.category to Entry(p.tx, it.amount) } }
         .groupBy({ it.first }, { it.second })
         .map { (id, entries) -> CategoryTotal(id, entries.sumOf { it.amount }, entries) }
         .sortedByDescending { it.total }
-    return Breakdown(categories, income)
+    return Breakdown(categories, income.map { it.tx })
 }
 
 /** What each category usually comes to. [months] is how many this is the average of. */
@@ -152,7 +155,7 @@ fun usual(settings: Settings, ledger: Ledger, categorizer: Categorizer, now: Lon
     val all = months.flatMap { m ->
         val window = settings.window(m, zone)
         val until = if (elapsed < window.last - window.first) window.first + elapsed else window.last
-        breakdown(ledger, categorizer, window.first..until, bills::time).categories
+        breakdown(bills, categorizer, window.first..until).categories
     }
     return Usual(months.size, all.groupBy { it.id }.mapValues { (_, t) -> t.sumOf { it.total } / months.size })
 }
@@ -186,5 +189,6 @@ fun Tx.withPart(category: String, amount: Long): Tx? {
     }
 }
 
-/** Parts only make sense on a purchase that is at least as large. */
-fun Tx.withValidParts() = if (incoming || parts.sumOf { it.amount } > amount) copy(parts = emptyList()) else this
+/** Parts only make sense on a purchase that is at least as large, and only a purchase can be spread. */
+fun Tx.withValidParts() = (if (incoming || parts.sumOf { it.amount } > amount) copy(parts = emptyList()) else this)
+    .let { if (incoming) it.copy(months = 1) else it }

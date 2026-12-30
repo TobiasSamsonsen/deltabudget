@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.deltabudget.Ledger
 import app.deltabudget.Parser
+import app.deltabudget.Portion
 import app.deltabudget.R
 import app.deltabudget.Settings
 import app.deltabudget.Status
@@ -102,15 +103,27 @@ fun ShareBar(fraction: Float) = Box(
     Modifier.fillMaxWidth(fraction.coerceIn(.01f, 1f)).height(8.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(0.dp, 4.dp, 4.dp, 0.dp)),
 )
 
-/** Payments under a heading per day, each with what the day cost. [txs] must be newest first. */
-fun LazyListScope.payments(txs: List<Tx>, ledger: Ledger, onClick: (Tx) -> Unit) {
+/**
+ * Payments under a heading per day, each with what the day cost. [txs] must be newest first. [spread] is what those that
+ * are spread count with here, by id.
+ */
+fun LazyListScope.payments(txs: List<Tx>, ledger: Ledger, onClick: (Tx) -> Unit, spread: Map<Long, Long> = emptyMap()) {
     txs.groupBy { it.time.date() }.forEach { (day, list) ->
         item("day$day") {
-            DayHeading(day.title(), money(list.sumOf { ledger.effect(it) }))
+            DayHeading(day.title(), money(list.sumOf { spread[it.id] ?: ledger.effect(it) }))
         }
-        group { rows(list.size, { "tx${list[it].id}" }) { TxRow(list[it], ledger, onClick) } }
+        group { rows(list.size, { "tx${list[it].id}" }) { TxRow(list[it], ledger, onClick, part = spread[list[it].id]) } }
     }
 }
+
+/** What counts in a month of purchases from before it. */
+fun LazyListScope.spreadPayments(later: List<Portion>, ledger: Ledger, onClick: (Tx) -> Unit) =
+    group("Spread from earlier months", "What this month’s part of them comes to.") {
+        rows(later.size, { "spread${later[it].tx.id}" }) { TxRow(later[it].tx, ledger, onClick, showDay = true, part = later[it].amount) }
+    }
+
+/** What the purchases that are spread count with in a month, by id. */
+fun List<Portion>.ofSpread(): Map<Long, Long> = filter { it.tx.months > 1 }.associate { it.tx.id to it.amount }
 
 /** "Kiwi", "Kiwi and Oda", or "2 purchases from Kiwi". */
 fun List<Tx>.names(): String {
@@ -150,7 +163,8 @@ fun TxRow(tx: Tx, ledger: Ledger, onClick: (Tx) -> Unit, showDay: Boolean = fals
             "${money(tx.amount, ore = true)}, " + if (paidBack.all { Parser.isRefund(it.text) }) "got $back back" else "$who paid $back"
         },
         if (owed > 0) "${money(owed, ore = true)} owed to you" else null,
-        if (!isSplit) null else if (part != null) "Part of ${money(tx.amount, ore = true)}" else "Split",
+        if (part != null && (isSplit || tx.months > 1)) "Part of ${money(tx.amount, ore = true)}" else if (isSplit) "Split" else null,
+        if (counted && tx.months > 1) "Spread over ${tx.months} months" else null,
     )
     ListItem(
         // Another app can have told who it was.

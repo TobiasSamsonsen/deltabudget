@@ -243,10 +243,11 @@ fun Tx.mentions(query: String): Boolean {
 /** Purchases added up per shop, the most expensive first. Those of a chain are one, called what their names have in common. */
 data class ShopTotal(val name: String, val count: Int, val total: Long)
 
-fun shopTotals(purchases: List<Tx>, ledger: Ledger): List<ShopTotal> = purchases
+/** [cost] is what counts of each where this is shown. */
+fun shopTotals(purchases: List<Tx>, ledger: Ledger, cost: (Tx) -> Long = ledger::cost): List<ShopTotal> = purchases
     .filter { !it.incoming && ledger.counts(it) }
     .groupBy { tx -> if (Shops.isShop(tx.payee, tx.sourceName)) Shops.key(tx.payee) to Shops.fold(tx.payee).substringBefore(' ') else tx.payee.trim().lowercase() to "" }
-    .map { (_, list) -> ShopTotal(inCommon(list.map { it.name }), list.size, list.sumOf(ledger::cost)) }
+    .map { (_, list) -> ShopTotal(inCommon(list.map { it.name }), list.size, list.sumOf(cost)) }
     .sortedByDescending { it.total }
 
 /** The words that all of [names] start with. */

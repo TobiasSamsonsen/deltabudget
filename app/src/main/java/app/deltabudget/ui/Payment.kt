@@ -31,6 +31,7 @@ import app.deltabudget.MANUAL
 import app.deltabudget.Parser
 import app.deltabudget.R
 import app.deltabudget.Rule
+import app.deltabudget.Settings
 import app.deltabudget.Shops
 import app.deltabudget.Status
 import app.deltabudget.Tx
@@ -63,6 +64,7 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onOpen:
     var repeating by rememberSaveable { mutableStateOf(false) }
     var correcting by rememberSaveable { mutableStateOf(false) }
     var belonging by rememberSaveable { mutableStateOf(false) }
+    var spreading by rememberSaveable { mutableStateOf(false) }
     val categories = LocalCategorizing.current.of
     val start = categories.recurring(tx)?.takeIf { Ledger.isPurchase(tx) }
     val today = now.date()
@@ -111,6 +113,10 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onOpen:
             else if (start != null) GroupRow("It repeats", "Make it a recurring payment", R.drawable.ic_repeat) { repeating = true }
             // The name does not tell it from others, but the user can.
             else if (Ledger.isPurchase(tx) && dues.isNotEmpty()) GroupRow("It is a recurring payment", "Choose which one", R.drawable.ic_repeat) { belonging = true }
+            if (canSpread(tx, categories.settings)) GroupRow(
+                if (tx.months > 1) "Spread over ${tx.months} months" else "Spread over several months",
+                if (tx.months > 1) spreadText(tx, ledger, categories.settings) else "Count a part of it in each, for something large", R.drawable.ic_spread,
+            ) { spreading = true }
             if (tx.source == MANUAL) GroupRow("Edit the payment", "Amount, name and day", R.drawable.ic_edit) { editing = true }
             GroupRow("Always exclude", "Leave out every payment like this one", R.drawable.ic_block) { addingRule = true }
             val canCorrect = tx.status != Status.REVIEW || note != null || repeats != null && !tx.isPlanned
@@ -127,10 +133,40 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onOpen:
     if (openRecurring && repeats != null) RecurringSheet(repeats, today) { openRecurring = false }
     if (repeating && start != null) RecurringDialog(start, tx, today, "Add a recurring payment", { repo.editRecurring(it, today) }, dues.map { it.of }, { repo.link(it, tx) }) { repeating = false }
     if (belonging) ChooseRecurring(dues.map { it.of }, { repo.link(it, tx) }) { belonging = false }
+    if (spreading) SpreadDialog(tx, ledger, categories.settings) { spreading = false }
     if (editing) AddDialog(now, old = tx) { editing = false }
     if (addingRule) RuleDialog(Rule(tx.payee), now) { addingRule = false }
     if (choosing) {
         if (tx.incoming) ChoosePurchase(tx, ledger) { choosing = false } else ChoosePaybacks(tx, ledger) { choosing = false }
+    }
+}
+
+/** What does not count anyway has nothing to spread. */
+private fun canSpread(tx: Tx, settings: Settings) =
+    Ledger.isPurchase(tx) && tx.status == Status.COUNTED && tx.time >= LocalDate.ofEpochDay(settings.startDay).startMillis()
+
+/** Such as "1 000 kr a month, until May 2027". */
+private fun spreadText(tx: Tx, ledger: Ledger, settings: Settings) =
+    "${money(ledger.cost(tx) / tx.months)} a month, until ${settings.title(settings.monthOf(tx.time.date()).plusMonths(tx.months - 1L))}"
+
+private val SPREAD_MONTHS = listOf(1, 2, 3, 6, 12, 24)
+
+/** Lets a large purchase count a little at a time. */
+@Composable
+private fun SpreadDialog(tx: Tx, ledger: Ledger, settings: Settings, onClose: () -> Unit) {
+    val repo = LocalContext.current.repo
+    var months by rememberSaveable { mutableStateOf(tx.months) }
+    val new = tx.copy(months = months)
+    val then = remember(ledger, months) { Ledger(ledger.txs.map { if (it.id == tx.id) new else it }) }
+    Popup("Spread over how many months?", "Save", { repo.spread(tx, months); onClose() }, onClose, enabled = months != tx.months) {
+        Segments(SPREAD_MONTHS.map { "$it" }, SPREAD_MONTHS.indexOf(months)) { months = SPREAD_MONTHS[it] }
+        Text(
+            if (months == 1) "All of it counts on the day you paid."
+            else "${spreadText(new, ledger, settings)}. The first part counts on the day you paid. " +
+                if (settings.setAside) "The others are set aside from the start of each month, so what is left to spend does not fall when they count."
+                else "The others count on the first day of each month.",
+        )
+        LeftNow(settings, settings, ledger, then)
     }
 }
 

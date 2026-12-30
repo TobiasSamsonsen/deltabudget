@@ -457,7 +457,7 @@ class BackupTest {
         assertEquals(Tx(1, 2, 3, false, "KIWI", "a", "A", "", "k", Status.COUNTED), Backup.decode(old)?.payments?.single())
         val sorted = b.copy(
             settings = b.settings.withoutCategory("fun", null).withShopRule("kiwi", "gifts"),
-            payments = listOf(txs[0].copy(category = "home", parts = listOf(Part("alcohol", 5)))),
+            payments = listOf(txs[0].copy(category = "home", parts = listOf(Part("alcohol", 5)), months = 6)),
         )
         assertEquals(sorted, Backup.decode(sorted.encode()))
     }
@@ -465,7 +465,7 @@ class BackupTest {
     @Test fun table() {
         val lines = csv(Ledger(txs)).removePrefix("\uFEFF").trim().split("\r\n")
         assertEquals(3, lines.size)
-        assertEquals("2026-11-01;12:00;\"'=Kafé; \"\"Ny\"\"\";-400,50;yes;200,25;\"\";\"Bulder\";\"\";\"Eating out\";\"\"", lines[1])
-        assertEquals("2026-11-02;12:00;\"Kari\";200,25;yes;;\"'=Kafé; \"\"Ny\"\"\";\"Vipps\";\"\";\"\";\"\"", lines[2])
+        assertEquals("2026-11-01;12:00;\"'=Kafé; \"\"Ny\"\"\";-400,50;yes;200,25;\"\";\"Bulder\";\"\";\"Eating out\";\"\";", lines[1])
+        assertEquals("2026-11-02;12:00;\"Kari\";200,25;yes;;\"'=Kafé; \"\"Ny\"\"\";\"Vipps\";\"\";\"\";\"\";", lines[2])
     }
 }

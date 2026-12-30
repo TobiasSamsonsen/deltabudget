@@ -123,6 +123,10 @@ fun MonthScreen(
     var picked by rememberSaveable(s.month.toString()) { mutableStateOf<Long?>(null) }
     val day = days.find { it.day.toEpochDay() == picked }
     val shown = if (day == null) list else list.filter { bills.time(it).date() == day.day }
+    // What counts of those that are spread, also from the months before.
+    val portions = bills.portions(s.month)
+    val spread = portions.ofSpread()
+    val later = portions.filter { it.isLater && (day == null || it.time.date() == day.day) }
     var byShop by rememberSaveable { mutableStateOf(false) }
     var correcting by rememberSaveable { mutableStateOf(false) }
     if (correcting) CorrectDialog(settings, ledger, now, s.month) { correcting = false }
@@ -146,7 +150,7 @@ fun MonthScreen(
                 }
             }
         }
-        if (list.isEmpty()) {
+        if (list.isEmpty() && portions.isEmpty()) {
             item { Heading("No payments", "Nothing was recorded this month.") }
             return@LazyColumn
         }
@@ -155,14 +159,15 @@ fun MonthScreen(
         }
         if (day != null) item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Hint(if (shown.isEmpty()) "No payments: ${day.day.inSentence()}" else "Only ${day.day.inSentence()}", Modifier.weight(1f))
+                Hint(if (shown.isEmpty() && later.isEmpty()) "No payments: ${day.day.inSentence()}" else "Only ${day.day.inSentence()}", Modifier.weight(1f))
                 TextButton({ picked = null }) { Text("Show all") }
             }
         }
         if (!byShop) {
-            payments(shown, ledger, onOpen)
+            payments(shown, ledger, onOpen, spread)
+            spreadPayments(later, ledger, onOpen)
         } else {
-            val shops = shopTotals(shown, ledger)
+            val shops = shopTotals(shown + later.map { it.tx }, ledger) { spread[it.id] ?: ledger.cost(it) }
             // Money that is not for a purchase, so that the list adds up to the month.
             val other = shown.filter { it.incoming && ledger.effect(it) != 0L }
             group {

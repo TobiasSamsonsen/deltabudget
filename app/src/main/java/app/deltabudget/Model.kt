@@ -59,6 +59,8 @@ data class Tx(
     val category: String? = null,
     /** On a purchase: what of it belongs in other categories. */
     val parts: List<Part> = emptyList(),
+    /** On a purchase: how many months it counts in, with as much in each; see [Portion]. */
+    val months: Int = 1,
 )
 
 /** What to call it wherever it is shown. */

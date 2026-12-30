@@ -14,6 +14,8 @@ behind your budget you are, in a permanent notification and a widget.
   for, and suggests two or three that come to the same together.
 - Paybacks are shown as part of the purchase, which counts, also in its category, as what you paid yourself.
 - Mark a purchase as shared to see what you are still owed.
+- Spread a large purchase over up to 24 months. A part of it counts in each, and is set aside from the start of the month, so
+  that one washing machine does not leave you behind for weeks.
 - Every payment gets a category by its shop. Several hundred Norwegian shops and chains are known. Change it for only
   one payment, or always for that shop or person.
 - The Spending tab shows what each month went to, compared with your usual month, with a limit per category if
@@ -101,7 +103,7 @@ as `key.b64` and `cert.b64`. Then run this, giving the password of the entry whe
 | `Counting.kt` | Whether payments count, going by their categories |
 | `Spending.kt` | What the money went to, splitting and comparing |
 | `Recurring.kt` | Rent, bills and subscriptions: when they come and which payments are theirs |
-| `SetAside.kt` | Makes room for them in the budget |
+| `SetAside.kt` | Makes room for them in the budget, and for purchases that are spread |
 | `Setup.kt` | What the answers in the setup lead to |
 | `Fixes.kt` | What the user can put right about recurring payments, which goes before what the app thinks |
 | `Planned.kt` | Payments that are added on their day without a notification |

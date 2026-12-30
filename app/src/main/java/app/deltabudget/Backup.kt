@@ -13,8 +13,9 @@ data class Backup(val format: Int, val settings: Settings, val payments: List<Tx
 
     companion object {
         /** 2 added values and words to [NoteRule], without which its rules would be misread. 3 added categories. 4 added keywords to [NoteRule].
-         *  5 added recurring payments, which the budget has room for. 6 takes them from the whole budget of the first month. */
-        const val FORMAT = 6
+         *  5 added recurring payments, which the budget has room for. 6 takes them from the whole budget of the first month.
+         *  7 added purchases that are spread, which would otherwise all count at once. */
+        const val FORMAT = 7
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
         /** Null if [text] is not a backup, or is from a newer version that this one may misread. */
@@ -55,8 +56,9 @@ fun csv(ledger: Ledger, settings: Settings = Settings(), zone: ZoneId = ZoneId.s
             text(tx.text),
             text(if (categorizer.isIncome(tx)) "" else name(categorizer.main(tx))),
             text(if (tx.parts.isEmpty()) "" else categorizer.split(tx).joinToString(" + ") { "${name(it.category)} ${kroner(it.amount)}" }),
+            if (tx.months > 1) "${tx.months}" else "",
         ).joinToString(";")
     }
     // The byte order mark is how Excel recognises UTF-8.
-    return "\uFEFF" + (listOf("Date;Time;Name;Amount;Counted;Cost after shares;Pays back;From;Message;Category;Split") + rows).joinToString("\r\n", postfix = "\r\n")
+    return "\uFEFF" + (listOf("Date;Time;Name;Amount;Counted;Cost after shares;Pays back;From;Message;Category;Split;Spread over months") + rows).joinToString("\r\n", postfix = "\r\n")
 }

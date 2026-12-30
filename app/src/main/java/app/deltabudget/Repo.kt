@@ -325,6 +325,9 @@ class Repo(private val context: Context) {
         refresh()
     }
 
+    /** Lets [purchase] count over [months] instead of all at once; see [Portion]. */
+    fun spread(purchase: Tx, months: Int) = edit(purchase.copy(months = months))
+
     fun backup() = Backup(Backup.FORMAT, settings.value, txs)
 
     /** Replaces everything. */
@@ -449,14 +452,14 @@ private const val PLANS = 4
 private const val NOTES_KEPT = 200
 private const val NOTE_DAYS = 45
 
-private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", null, 5) {
+private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", null, 6) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE tx (id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, amount INTEGER NOT NULL,
                incoming INTEGER NOT NULL, payee TEXT NOT NULL, source TEXT NOT NULL, sourceName TEXT NOT NULL,
                text TEXT NOT NULL, key TEXT NOT NULL, status TEXT NOT NULL, duplicateOf INTEGER)""",
         )
-        onUpgrade(db, 1, 5)
+        onUpgrade(db, 1, 6)
     }
 
     /** Each version adds to the one before, so that a new database takes the same steps as an old one. */
@@ -483,6 +486,7 @@ private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", nu
             db.execSQL("ALTER TABLE tx ADD COLUMN parts TEXT NOT NULL DEFAULT ''")
         }
         if (oldVersion < 5) db.execSQL("ALTER TABLE tx ADD COLUMN alsoFor TEXT NOT NULL DEFAULT ''")
+        if (oldVersion < 6) db.execSQL("ALTER TABLE tx ADD COLUMN months INTEGER NOT NULL DEFAULT 1")
     }
 
     /** Newest first. */
@@ -508,6 +512,7 @@ private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", nu
                     shares = c.getInt(col("shares")),
                     category = c.getString(col("category")),
                     parts = c.getString(col("parts")).let { if (it.isEmpty()) emptyList() else Json.decodeFromString(it) },
+                    months = c.getInt(col("months")),
                 ),
             )
         }
@@ -559,6 +564,7 @@ private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", nu
         put("shares", tx.shares)
         put("category", tx.category)
         put("parts", if (tx.parts.isEmpty()) "" else Json.encodeToString(tx.parts))
+        put("months", tx.months)
     }
 
     fun insert(tx: Tx) = writableDatabase.insertOrThrow("tx", null, values(tx))

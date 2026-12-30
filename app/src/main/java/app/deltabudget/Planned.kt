@@ -92,7 +92,7 @@ fun plan(settings: Settings, ledger: Ledger, today: LocalDate): Plan {
             change(p.copy(status = Status.DUPLICATE, duplicateOf = real.id))
             // It keeps what the user has said about the planned one.
             val known = categorizer.main(real) != null
-            val same = real.copy(category = real.category ?: p.category.takeIf { !known }, shares = if (real.shares == 1) p.shares else real.shares)
+            val same = real.copy(category = real.category ?: p.category.takeIf { !known }, shares = if (real.shares == 1) p.shares else real.shares, months = if (real.months == 1) p.months else real.months)
             if (same != real) change(same)
             rows.values.filter { p.id in it.purchases }.forEach { tx -> change(tx.payingBack(tx.purchases.map { if (it == p.id) real.id else it })) }
             s = s.copy(belongs = s.belongs + (real.id to d.of.id))

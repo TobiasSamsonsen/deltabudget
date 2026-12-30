@@ -97,7 +97,8 @@ directly. If a part lacks something, extend the part.
 | purchase | a payment that can be paid back |
 | gift | money received that does not pay back a purchase |
 | recurring payment | rent, bills and subscriptions |
-| set aside | kept for recurring payments, so not part of what is left |
+| set aside | kept for recurring payments and what is spread, so not part of what is left |
+| spread | counts with as much in each of several months, the first part on the day it was paid |
 | count | is part of the budget |
 | exclude | recorded, but does not count |
 | ignore | is not recorded at all |
@@ -121,7 +122,9 @@ directly. If a part lacks something, extend the part.
 - What two apps have told about is one payment in every list. The other report is in its sheet (`Ledger.reports`).
 - One payment can pay back several purchases (`Tx.purchases`). What is left over does not count until it has a purchase.
 - What a shop reserved and let go is a refund, so the purchase costs nothing. A new bill is no payment.
-- All pages use `Ledger.net` or `Ledger.cost`, and `Bills.time` for when, so that they add up to the same.
+- What counts in a month is `Bills.portions`, on every page, so that they add up to the same. `Ledger.net` and `Ledger.cost` are for all of a
+  payment, and `Bills.time` for when it counts, or starts to if it is spread.
+- A purchase that is spread is under its day with its first part. In the months after it is under “Spread from earlier months”.
 
 ## Names
 

@@ -201,18 +201,19 @@ class IngestTest {
                     }
                 }
             }
-            val l = Ledger(known)
+            val l = Ledger(known.map { if (Ledger.isPurchase(it) && random.nextInt(4) == 0) it.copy(months = 3) else it })
             val now = LocalDate.of(2027, 1, 31).startMillis()
             val bills = bills(s, l, now.toDate(), ZoneId.systemDefault())
             for (month in listOf(YearMonth.of(2026, 11), YearMonth.of(2026, 12), YearMonth.of(2027, 1))) {
                 val spent = snapshot(s, l, now, month).spent
                 assertTrue("Seed $seed: money in is a gain in $month", spent >= 0)
-                val pages = breakdown(l, Categorizer(s, l), s.window(month), bills::time)
+                val pages = breakdown(bills, Categorizer(s, l), s.window(month))
                 assertEquals("Seed $seed: what it went to", spent, pages.total)
                 assertEquals("Seed $seed: day by day", spent, deltas(s, l, now, month).sumOf { it.spent + it.covered })
                 assertTrue("Seed $seed: no money received by itself", pages.received.isEmpty())
+                val spread = bills.portions(month).filter { it.tx.months > 1 }
                 val list = l.txs.filter { bills.time(it) in s.window(month) && !l.isMerged(it) && l.counts(it) }
-                assertEquals("Seed $seed: the list", spent, list.sumOf { if (it.incoming) l.net(it) else l.cost(it) })
+                assertEquals("Seed $seed: the list", spent, list.sumOf { t -> spread.find { it.tx.id == t.id }?.amount ?: l.net(t) } + spread.filter { it.isLater }.sumOf { it.amount })
             }
             // All that is left out has a reason that is shown, or no name
             val asked = unexplainedGifts(s, l, 0).map { it.id }.toSet()

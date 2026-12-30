@@ -68,7 +68,7 @@ fun SettingsScreen(settings: Settings, s: Snapshot, onRules: () -> Unit, onCateg
                 Segments(listOf("Per day", "Continuous"), settings.mode.ordinal) { i -> repo.update { it.copy(mode = Mode.entries[i]) } }
                 Hint(if (settings.mode == Mode.DAILY) "You get a whole day’s budget at midnight" else "Your budget grows a little every 15 minutes")
             }
-            GroupSwitch("Set aside recurring payments", "What is left to spend does not fall when rent and bills are paid", R.drawable.ic_repeat, settings.setAside) { on ->
+            GroupSwitch("Set aside recurring payments", "So that rent, bills and purchases you have spread do not make what is left to spend fall", R.drawable.ic_repeat, settings.setAside) { on ->
                 repo.update { it.copy(setAside = on) }
             }
             GroupRow("Categories", "Names, limits and the shops in them", R.drawable.ic_label, onClick = onCategories)

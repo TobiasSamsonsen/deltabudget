@@ -67,7 +67,7 @@ private fun month(settings: Settings, ledger: Ledger, now: Long, month: YearMont
     val quarter = now / 900_000
     return remember(categorizer, month, quarter) {
         Month(
-            breakdown(ledger, categorizer, settings.window(month), bills(settings, ledger, now.date(), ZoneId.systemDefault())::time), usual(settings, ledger, categorizer, now, month),
+            breakdown(bills(settings, ledger, now.date(), ZoneId.systemDefault()), categorizer, settings.window(month)), usual(settings, ledger, categorizer, now, month),
             month == settings.monthOf(now.date()),
         )
     }

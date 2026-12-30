@@ -90,13 +90,15 @@ fun HomeScreen(
         canNotify = Surfaces.canNotify(context)
     }
     val month = ledger.txs.filter { settings.monthOf(it.time.date()) == s.month && it.status != Status.IGNORED && !ledger.isMerged(it) }
+    val portions = remember(settings, ledger, s.month, LocalDate.now()) { bills(settings, ledger, LocalDate.now(), ZoneId.systemDefault()).portions(s.month) }
+    val later = portions.filter { it.isLater }
     // These stay, also from earlier months, until they are dealt with.
     val review = ledger.txs.filter { it.status == Status.REVIEW }
     val owed = ledger.txs.filter { ledger.owed(it) > 0 }
 
     val categorizer = LocalCategorizing.current.of
     val unsorted = remember(categorizer) { categorizer.unsorted() }
-    val near = remember(categorizer, s.month) { nearLimits(settings, breakdown(ledger, categorizer, settings.window(s.month), bills(settings, ledger, LocalDate.now(), ZoneId.systemDefault())::time), s.month) }
+    val near = remember(categorizer, s.month) { nearLimits(settings, breakdown(bills(settings, ledger, LocalDate.now(), ZoneId.systemDefault()), categorizer, settings.window(s.month)), s.month) }
     val today = LocalDate.now()
     val coming = remember(categorizer, today) {
         due(settings, ledger, categorizer, today).filter { it.counts && !it.isLost && it.next <= today.plusDays(COMING_DAYS) }
@@ -159,8 +161,9 @@ fun HomeScreen(
             }
             if (showOwed && owed.size > 1) rows(owed.size, { "owed${owed[it].id}" }) { TxRow(owed[it], ledger, onOpen, showDay = true) }
         }
-        payments(month.filter { it.status != Status.REVIEW }, ledger, onOpen)
-        if (month.isEmpty() && hasAccess && s.monthBudget > 0) item {
+        payments(month.filter { it.status != Status.REVIEW }, ledger, onOpen, portions.ofSpread())
+        spreadPayments(later, ledger, onOpen)
+        if (month.isEmpty() && later.isEmpty() && hasAccess && s.monthBudget > 0) item {
             Heading("No payments yet", "They appear here as the notifications arrive.")
         }
     }
@@ -178,7 +181,12 @@ private fun Hero(s: Snapshot) = HeroCard(
     if (s.carried != 0L) Figure("Carried over from before", money(s.carried, sign = true))
     Hint(
         "${money(s.perDay)} " + (if (s.mode == Mode.DAILY) "added every midnight" else "a day, added every 15 minutes") +
-            if (s.setAside > 0) ". ${money(s.setAside)} is set aside for recurring payments." else "",
+            when {
+                s.setAside == 0L -> ""
+                s.spread == 0L -> ". ${money(s.setAside)} is set aside for recurring payments."
+                s.spread == s.setAside -> ". ${money(s.setAside)} is set aside for purchases you have spread."
+                else -> ". ${money(s.setAside)} is set aside for recurring payments and purchases you have spread."
+            },
     )
 }
 
