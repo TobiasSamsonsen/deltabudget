@@ -98,7 +98,7 @@ class Categorizer(val settings: Settings, private val ledger: Ledger) {
         .sortedByDescending { it.total }
 
     /** The name to show for the shop. */
-    fun name(tx: Tx) = (reports(tx).firstOrNull { Shops.isShop(it.payee, it.sourceName) } ?: tx).payee
+    fun name(tx: Tx) = (reports(tx).firstOrNull { Shops.isShop(it.payee, it.sourceName) } ?: tx).name
 }
 
 /** [isShop] is false when the name says nothing, so that this is a single payment. */
@@ -119,10 +119,10 @@ data class Breakdown(val categories: List<CategoryTotal>, val received: List<Tx>
     operator fun get(id: String?) = categories.find { it.id == id }
 }
 
-/** What the money that counts within [time] went to, the most expensive first. */
-fun breakdown(ledger: Ledger, categorizer: Categorizer, time: LongRange): Breakdown {
+/** What the money that counts within [time] went to, the most expensive first. [counts] is when each does; see [Bills.time]. */
+fun breakdown(ledger: Ledger, categorizer: Categorizer, time: LongRange, counts: (Tx) -> Long): Breakdown {
     // Money that pays back a purchase is already taken off its cost.
-    val (income, rest) = ledger.counted.filter { ledger.time(it) in time && ledger.purchaseOf(it) == null }
+    val (income, rest) = ledger.counted.filter { counts(it) in time }
         .partition(categorizer::isIncome)
     val categories = rest.flatMap { tx -> categorizer.cost(tx).map { it.category to Entry(tx, it.amount) } }
         .groupBy({ it.first }, { it.second })
@@ -143,6 +143,7 @@ private const val USUAL_MONTHS = 3L
  * Null when there is none that was recorded from its first day.
  */
 fun usual(settings: Settings, ledger: Ledger, categorizer: Categorizer, now: Long, month: YearMonth, zone: ZoneId = ZoneId.systemDefault()): Usual? {
+    val bills = bills(settings, ledger, now.toDate(zone), zone)
     val start = LocalDate.ofEpochDay(settings.startDay)
     val first = settings.monthOf(start).let { if (settings.firstDay(it) < start) it.plusMonths(1) else it }
     val months = (1..USUAL_MONTHS).map { month.minusMonths(it) }.filter { it >= first }
@@ -151,7 +152,7 @@ fun usual(settings: Settings, ledger: Ledger, categorizer: Categorizer, now: Lon
     val all = months.flatMap { m ->
         val window = settings.window(m, zone)
         val until = if (elapsed < window.last - window.first) window.first + elapsed else window.last
-        breakdown(ledger, categorizer, window.first..until).categories
+        breakdown(ledger, categorizer, window.first..until, bills::time).categories
     }
     return Usual(months.size, all.groupBy { it.id }.mapValues { (_, t) -> t.sumOf { it.total } / months.size })
 }

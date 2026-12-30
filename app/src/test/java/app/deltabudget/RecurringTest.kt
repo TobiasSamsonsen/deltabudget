@@ -86,9 +86,53 @@ class RecurringTest {
 
     @Test fun somethingElseInBetweenDoesNotSkipOne() {
         val r = recurring(12900, "2026-11-01")
-        assertEquals(LocalDate.of(2026, 12, 1), due(on("Spotify", 12900, "11-01", "11-17"), r).single().next)
+        assertEquals(LocalDate.of(2026, 12, 1), due(on("Spotify", 12900, "11-01") + on("Spotify", 11000, "11-17"), r).single().next)
+        // Twice within some days is not a month ahead
+        assertEquals(LocalDate.of(2026, 12, 1), due(on("Spotify", 12900, "11-01", "11-03"), r).single().next)
         val bill = recurring(50000, "2026-11-01", varies = true)
         assertEquals(LocalDate.of(2026, 12, 1), due(on("Spotify", 50000, "11-01") + on("Spotify", 9900, "11-20"), bill).single().next)
+    }
+
+    private fun Due.times() = payments.reversed().map { p -> days[p.id]?.toString()?.substring(5) }
+
+    @Test fun anInvoiceCanBePaidWhenItComes() {
+        val r = recurring(700_000, "2026-11-01")
+        // On the 1st by itself, but the one for December was paid with the invoice
+        val early = due(on("Spotify", 700_000, "11-01", "11-16"), r).single()
+        assertEquals(listOf("11-01", "12-01"), early.times())
+        assertEquals(LocalDate.of(2027, 1, 1), early.next)
+        assertEquals(listOf(false, false), listOf(early.isLate, early.isLost))
+        // If one comes in December after all, that is the one for December
+        val both = due(on("Spotify", 700_000, "11-01", "11-16", "12-01"), r).single()
+        assertEquals(listOf("11-01", "11-01", "12-01"), both.times())
+        assertEquals(LocalDate.of(2027, 1, 1), both.next)
+        // Three weeks late, together with the next
+        assertEquals(listOf("10-01", "11-01", "12-01"), due(on("Spotify", 700_000, "10-01", "11-30", "12-01"), recurring(700_000, "2026-10-01")).single().times())
+        // The price may have gone up a little
+        assertEquals(listOf("11-01", "12-01"), due(on("Spotify", 700_000, "11-01") + on("Spotify", 720_000, "11-16"), r).single().times())
+    }
+
+    @Test fun paidEarlyItCountsInTheMonthItIsFor() {
+        val r = recurring(700_000, "2026-11-01")
+        val s = Settings(budgets = mapOf("2026-11" to 1_000_000L), startDay = LocalDate.of(2026, 11, 1).toEpochDay(), recurring = listOf(r), carryOver = false)
+        val ledger = Ledger(on("Spotify", 700_000, "11-01", "11-16"))
+        val end = LocalDate.of(2026, 12, 31).startMillis()
+        // Nothing but the bills was paid, so all of the rest is left in both
+        for (m in 11..12) assertEquals(listOf(700_000L, 700_000L), snapshot(s, ledger, end, YearMonth.of(2026, m)).let { listOf(it.setAside, it.covered) })
+        assertEquals(300_000L, snapshot(s, ledger, end, YearMonth.of(2026, 11)).delta)
+    }
+
+    @Test fun findsWhatIsNearlyRegular() {
+        fun rent(vararg dates: String) = dates.map { tx("Husleie Fjellby", 700_000, LocalDate.parse(it)) }
+        fun found(txs: List<Tx>, on: String) = Ledger(txs).let { suggestRecurring(Settings(), it, Categorizer(Settings(), it), LocalDate.parse(on)) }.map { it.every to LocalDate.ofEpochDay(it.day).toString() }
+        assertEquals(emptyList<Any>(), found(rent("2026-11-01", "2026-11-16"), "2026-11-20"))
+        assertEquals(listOf(Period.MONTH to "2027-01-01"), found(rent("2026-11-01", "2026-11-16", "2027-01-01"), "2027-01-02"))
+        assertEquals(listOf(Period.MONTH to "2027-01-01"), found(rent("2026-11-01", "2026-12-01", "2027-01-01", "2027-01-16"), "2027-01-20"))
+        // One that is missing, or as many off as on
+        assertEquals(emptyList<Any>(), found(rent("2026-09-01", "2026-09-16", "2027-01-01"), "2027-01-02"))
+        assertEquals(emptyList<Any>(), found(rent("2026-11-01", "2026-11-12", "2026-12-14", "2027-01-27"), "2027-01-28"))
+        // The same coffee now and then
+        assertEquals(emptyList<Any>(), found(listOf("10-07", "10-21", "10-28", "11-11", "11-18", "12-02").map { tx("Kaffe", 3000, LocalDate.parse("2026-$it")) }, "2026-12-03"))
     }
 
     @Test fun thePriceCanChangeManyTimes() {

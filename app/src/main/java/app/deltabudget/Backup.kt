@@ -50,7 +50,7 @@ fun csv(ledger: Ledger, settings: Settings = Settings(), zone: ZoneId = ZoneId.s
             kroner(-tx.net()),
             if (ledger.counts(tx)) "yes" else "no",
             if (tx.incoming) "" else kroner(ledger.cost(tx)),
-            text(ledger.purchaseOf(tx)?.payee.orEmpty()),
+            text(ledger.purchasesOf(tx).joinToString(" + ") { it.payee }),
             text(tx.sourceName),
             text(tx.text),
             text(if (categorizer.isIncome(tx)) "" else name(categorizer.main(tx))),

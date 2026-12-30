@@ -194,7 +194,8 @@ fun draft(note: Note, tx: Tx?, rule: NoteRule?, recent: List<Note>): Draft {
         amountAt = amountAt,
         name = name,
         nameAt = nameAt,
-        count = decided?.let { it.status == Status.COUNTED } ?: rule?.count ?: true,
+        // A gift that is left out says nothing about the next one, which can pay back a purchase.
+        count = decided?.takeIf { !(it.incoming && it.viaVipps) }?.let { it.status == Status.COUNTED } ?: rule?.count ?: true,
         // What nothing reads yet is worth remembering; the rest already works, and this may be a one-off.
         always = rule == null && s.sure && Parser.parse(note) == null,
         byWord = if (read != null) ruleHasWords else s.bothWays,

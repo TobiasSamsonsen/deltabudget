@@ -31,6 +31,15 @@ class UiRulesTest {
     }
 
     @Test
+    fun rowsAreInGroups() = screens.forEach { file ->
+        val text = file.code().joinToString("\n")
+        assertEquals("${file.name}: every ListItem is in a group. See docs/ui-rules.md.", Regex("\\bListItem\\(").findAll(text).count(), Regex("colors = inGroup\\(\\)").findAll(text).count())
+    }
+
+    @Test
+    fun paymentsAreShownByName() = none("Show Tx.name", find(ui, "\\$\\{\\w+\\.payee\\}|\\b(Text|CheckRow|ChooseRow|GroupRow|SheetTop)\\(\\w+\\.payee\\b"))
+
+    @Test
     fun coloursAndCornersFollowTheTheme() {
         none("Use the theme or colors.xml", find(ui, "Color\\(0x|Color\\.(Red|Green|Blue|Yellow|White|Black|Gray|LightGray|DarkGray)\\b"))
         // Bars are in there.
@@ -54,7 +63,7 @@ class UiRulesTest {
         val named = rules.substringAfter("| For | Use | Not |").substringBefore("\n\n").lines().map { it.split("|") }.filter { it.size > 3 }
             .flatMap { row -> Regex("`(\\w+)`").findAll(row[2]).map { it.groupValues[1] } }
         assertTrue(named.size > 20)
-        none("Named in the rules, but not in the code", named.filterNot { Regex("fun $it\\(").containsMatchIn(code) })
+        none("Named in the rules, but not in the code", named.filterNot { Regex("fun (\\w+\\.)?$it\\(").containsMatchIn(code) })
     }
 }
 

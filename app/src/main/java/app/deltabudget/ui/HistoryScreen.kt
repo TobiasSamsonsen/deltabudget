@@ -3,7 +3,6 @@ package app.deltabudget.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,7 +14,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,13 +25,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.deltabudget.BAR_DAYS
 import app.deltabudget.Ledger
+import app.deltabudget.R
 import app.deltabudget.Settings
 import app.deltabudget.Snapshot
 import app.deltabudget.Status
 import app.deltabudget.Tx
+import app.deltabudget.bills
 import app.deltabudget.correcting
 import app.deltabudget.deltas
 import app.deltabudget.firstMonth
@@ -47,6 +48,7 @@ import app.deltabudget.shopTotals
 import app.deltabudget.snapshot
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import kotlin.math.abs
 
 @Composable
@@ -75,11 +77,18 @@ fun HistoryScreen(
             SearchField(query, onQuery, "Search all payments", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         }
         if (words.isEmpty()) {
-            items(months.size, { months[it].toString() }) {
-                val month = months[it]
-                val s = results[it]
-                InfoCard({ onMonth(month) }) {
-                    MonthSummary(settings.title(month), s, month == current) { DeltaBar(if (scale == 0L) 0f else s.result.toFloat() / scale) }
+            group {
+                rows(months.size, { months[it].toString() }) {
+                    val month = months[it]
+                    val s = results[it]
+                    GroupBox({ onMonth(month) }) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(settings.title(month), style = MaterialTheme.typography.titleMedium)
+                            Text(money(s.result, sign = true), style = MaterialTheme.typography.titleMedium, color = deltaColor(s.result))
+                        }
+                        DeltaBar(if (scale == 0L) 0f else s.result.toFloat() / scale)
+                        Hint(s.used(month == current))
+                    }
                 }
             }
         } else {
@@ -92,21 +101,9 @@ fun HistoryScreen(
     }
 }
 
-@Composable
-private fun MonthSummary(title: String?, s: Snapshot, current: Boolean, modifier: Modifier = Modifier, chart: @Composable () -> Unit) =
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(title ?: "Result", style = MaterialTheme.typography.titleMedium)
-            Text(money(s.result, sign = true), style = MaterialTheme.typography.titleMedium, color = deltaColor(s.result))
-        }
-        // A finished month is measured against what it released, which is less than the budget in the first one.
-        val total = if (current) s.monthBudget else s.allowance + s.setAside
-        chart()
-        Hint(
-            "${money(s.spent)} of ${money(total)}" + (if (current) " so far" else "") +
-                if (s.carried != 0L) " · ${money(s.carried, sign = true)} carried in" else "",
-        )
-    }
+/** A finished month is measured against what it released, which is less than the budget in the first one. */
+private fun Snapshot.used(current: Boolean) = "${money(spent)} of ${money(if (current) monthBudget else allowance + setAside)}" + (if (current) " so far" else "") +
+    if (carried != 0L) " · ${money(carried, sign = true)} carried in" else ""
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -119,21 +116,36 @@ fun MonthScreen(
     onShop: (String) -> Unit,
     modifier: Modifier,
 ) {
-    val list = ledger.txs.filter { settings.monthOf(it.time.date()) == s.month && it.status != Status.IGNORED && !ledger.isMerged(it) }
+    // Where they count, so that the list adds up to the month. Rent can be paid in the one before.
+    val bills = bills(settings, ledger, now.date(), ZoneId.systemDefault())
+    val list = ledger.txs.filter { settings.monthOf(bills.time(it).date()) == s.month && it.status != Status.IGNORED && !ledger.isMerged(it) }
     val days = remember(settings, ledger, now, s.month) { deltas(settings, ledger, now, s.month) }
     var picked by rememberSaveable(s.month.toString()) { mutableStateOf<Long?>(null) }
     val day = days.find { it.day.toEpochDay() == picked }
-    val shown = if (day == null) list else list.filter { ledger.time(it).date() == day.day }
+    val shown = if (day == null) list else list.filter { bills.time(it).date() == day.day }
     var byShop by rememberSaveable { mutableStateOf(false) }
     var correcting by rememberSaveable { mutableStateOf(false) }
     if (correcting) CorrectDialog(settings, ledger, now, s.month) { correcting = false }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
-            MonthSummary(null, s, s.month == settings.monthOf(now.date()), Modifier.padding(16.dp)) {
+            val current = s.month == settings.monthOf(now.date())
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), Arrangement.spacedBy(16.dp)) {
+                Column {
+                    Text(if (current) "Result so far" else "Result", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(money(s.result, sign = true), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold, color = deltaColor(s.result))
+                    Hint(s.used(current))
+                }
                 DeltaGraph(days, settings.firstDay(s.month.plusMonths(1)), settings.monthGraph, settings.markDays, day) { picked = it?.day?.toEpochDay() }
+                // What can be put right about the month, also long after it.
+                Group {
+                    GroupRow(
+                        if (s.monthBudget == 0L) "Set the budget" else "Change the budget", if (s.monthBudget == 0L) null else "Now ${money(s.monthBudget)}",
+                        R.drawable.ic_wallet,
+                    ) { correcting = true }
+                    CarryRow(settings, s)
+                }
             }
         }
-        item { Corrections(settings, s) { correcting = true } }
         if (list.isEmpty()) {
             item { Heading("No payments", "Nothing was recorded this month.") }
             return@LazyColumn
@@ -151,26 +163,26 @@ fun MonthScreen(
             payments(shown, ledger, onOpen)
         } else {
             val shops = shopTotals(shown, ledger)
-            items(shops.size, { "shop${shops[it].name}" }) { ShopRow(shops[it].name, shops[it].count, shops[it].total, onShop) }
             // Money that is not for a purchase, so that the list adds up to the month.
             val other = shown.filter { it.incoming && ledger.effect(it) != 0L }
-            if (other.isNotEmpty()) item { ShopRow("Money received", other.size, other.sumOf { ledger.effect(it) }, null) }
+            group {
+                rows(shops.size, { "shop${shops[it].name}" }) { ShopRow(shops[it].name, shops[it].count, shops[it].total, onShop) }
+                if (other.isNotEmpty()) row("received") { ShopRow("Money received", other.size, other.sumOf { ledger.effect(it) }, null) }
+            }
         }
     }
 }
 
-/** What can be put right about a month, also long after it. */
-@OptIn(ExperimentalLayoutApi::class)
+/** What came with [s] from the month before, and a way to leave it there. Nothing if there is none. To be put in a [Group]. */
 @Composable
-private fun Corrections(settings: Settings, s: Snapshot, onBudget: () -> Unit) {
+internal fun CarryRow(settings: Settings, s: Snapshot) {
     val repo = LocalContext.current.repo
-    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) { Buttons {
-        OutlinedButton(onBudget) { Text(if (s.monthBudget == 0L) "Set the budget" else "Change the budget") }
-        val isReset = s.month.toString() in settings.carryResets
-        if (settings.carryOver && (isReset || s.carried != 0L)) {
-            OutlinedButton({ repo.carryInto(s.month, isReset) }) { Text(if (isReset) "Carry over from before" else "Start from zero") }
-        }
-    } }
+    val isReset = s.month.toString() in settings.carryResets
+    if (settings.carryOver && (isReset || s.carried != 0L)) GroupRow(
+        if (isReset) "Carry over from before" else "Start from zero",
+        if (isReset) "Nothing came from the month before" else "${money(s.carried, sign = true)} came from the month before",
+        if (isReset) R.drawable.ic_forward else R.drawable.ic_block,
+    ) { repo.carryInto(s.month, isReset) }
 }
 
 /** Changes the budget [month] has or had, alone or with those after it. */
@@ -222,5 +234,6 @@ private fun ShopRow(name: String, count: Int, total: Long, onClick: ((String) ->
     headlineContent = { Text(name) },
     supportingContent = { Text(if (count == 1) "1 payment" else "$count payments") },
     trailingContent = { Text(money(total), style = MaterialTheme.typography.titleMedium) },
+    colors = inGroup(),
     modifier = if (onClick != null) Modifier.clickable { onClick(name) } else Modifier,
 )

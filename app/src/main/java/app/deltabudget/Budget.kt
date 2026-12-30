@@ -115,8 +115,8 @@ private fun monthAlone(settings: Settings, ledger: Ledger, now: Long, month: Yea
         month = month,
         monthBudget = budget,
         allowance = without(aside.total, released(settings, now, month, zone), budget),
-        spent = counted.sumOf(Tx::net),
-        spentToday = counted.filter { bills.time(it).toDate(zone) == today }.sumOf { it.net() - aside.covers(it) },
+        spent = counted.sumOf(ledger::net),
+        spentToday = counted.filter { bills.time(it).toDate(zone) == today }.sumOf { ledger.net(it) - aside.covers(it) },
         perDay = (budget - aside.total) / settings.daysIn(month),
         mode = settings.mode,
         setAside = aside.total,
@@ -143,7 +143,7 @@ fun deltas(settings: Settings, ledger: Ledger, now: Long, month: YearMonth, zone
     val aside = bills.of(month)
     val days = ledger.counted.filter { bills.time(it) in window }.groupBy { bills.time(it).toDate(zone) }
     val covered = days.mapValues { (_, txs) -> txs.sumOf(aside::covers) }
-    val perDay = days.mapValues { (day, txs) -> txs.sumOf(Tx::net) - covered.getValue(day) }
+    val perDay = days.mapValues { (day, txs) -> txs.sumOf(ledger::net) - covered.getValue(day) }
     val last = minOf(now, window.last).toDate(zone)
     // A payment can have a time ahead of now if the clock was changed. It counts already, so it belongs to the last day.
     val later = perDay.filterKeys { it > last }.values.sum()
@@ -170,6 +170,7 @@ fun ticks(values: List<Long>): List<Long> {
     return (from..to).map { it * step }
 }
 
+/** What the payment did to the account. What it does to the budget is [Ledger.net]. */
 fun Tx.net() = if (incoming) -amount else amount
 
 /** 123450 -> "1 235 kr". Whole kroner unless [ore] is asked for and there are any. */

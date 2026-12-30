@@ -336,7 +336,7 @@ class FixesTest {
         val saved = months.sumOf { b.of(it).total } - months.sumOf { m -> l.counted.filter { b.time(it) in s.window(m) }.sumOf { b.of(m).covers(it) } }
         val with = months.sumOf { m -> monthResult(s, l, end, m) }
         val without = months.sumOf { m -> monthResult(s.copy(setAside = false), l, end, m) }
-        val moved = l.counted.sumOf { tx -> (if (b.time(tx) > end) tx.net() else 0L) - (if (tx.time > end) tx.net() else 0L) }
+        val moved = l.counted.sumOf { tx -> (if (b.time(tx) > end) l.net(tx) else 0L) - (if (tx.time > end) l.net(tx) else 0L) }
         // In the first month, bills are taken from all of its budget, and not from only the part that counts
         val first = months.last()
         val before = maxOf(0, s.startDay - s.firstDay(first).toEpochDay())

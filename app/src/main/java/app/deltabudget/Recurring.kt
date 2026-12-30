@@ -185,7 +185,6 @@ fun Settings.withRecurring(r: Recurring, today: LocalDate) = copy(
 )
 
 private const val AVERAGED = 3
-private const val LATEST = 5
 
 /** All the recurring payments, the next one first and those that have stopped last. */
 fun due(settings: Settings, ledger: Ledger, categorizer: Categorizer, today: LocalDate): List<Due> {
@@ -200,13 +199,13 @@ fun due(settings: Settings, ledger: Ledger, categorizer: Categorizer, today: Loc
         fun planned(tx: Tx) = tx.plannedDay ?: replaced[tx.id]?.takeIf { it.plannedFor == r.id }?.plannedDay
         // From before the user chose the next day. It can be chosen again for one that is there already.
         fun isSettled(tx: Tx) = planned(tx)?.let { it.toEpochDay() < r.day } ?: (tx.time <= r.settled)
-        val near = own.mapNotNull { tx -> (planned(tx) ?: r.dayFor(tx))?.let { tx.id to it } }.toMap()
+        val skipped = r.skipped.map(LocalDate::ofEpochDay).toSet() + removed[r.id].orEmpty()
+        val near = r.spread(own, own.mapNotNull { tx -> (planned(tx) ?: r.dayFor(tx))?.let { tx.id to it } }.toMap(), skipped) { planned(it) != null || isSettled(it) }
         val taken = own.filter { !it.isPlanned }.mapNotNull { near[it.id] }.toSet()
         // The user has said it is this one, so it is for some time even so.
         val days = near + own.filter { it.id !in near && settings.belongs[it.id] == r.id }.associate { it.id to r.closest(it, taken) }
-        val skipped = r.skipped.map(LocalDate::ofEpochDay).toSet() + removed[r.id].orEmpty()
         // The last to come can be a late one for a time before the one before it.
-        val after = own.take(LATEST).filterNot(::isSettled).maxOfOrNull { tx -> days[tx.id]?.let(r::firstAfter) ?: r.next(tx) }
+        val after = own.filterNot(::isSettled).maxOfOrNull { tx -> days[tx.id]?.let(r::firstAfter) ?: r.next(tx) }
         val next = generateSequence(after ?: r.next(null), r::firstAfter).first { it !in skipped }
         val counts = if (last != null && last.time > r.outsideUntil) last.status == Status.COUNTED
             else settings.rules.none { it.matches(last ?: unseen(r)) }
@@ -288,11 +287,13 @@ fun suggestRecurring(settings: Settings, ledger: Ledger, categorizer: Categorize
         val txs = all.sortedBy { it.time }
         val isFixed = txs.any { categorizer.main(it) in FIXED }
         // Among many payments to a shop, some are the same and a month apart by chance.
-        val same = samePrice(txs).filter { isFixed || it.size * 2 >= txs.size }.mapNotNull { group -> period(group, isFixed, false, today)?.let { group to it } }.maxByOrNull { it.first.size }
-        val (group, every) = same ?: period(txs, isFixed, true, today)?.let { txs to it } ?: return@mapNotNull null
-        val last = group.last()
-        Recurring(last.id, shop, categorizer.name(last), last.amount, every, last.time.toDate().toEpochDay(), varies = same == null)
-            .let { r -> r.copy(amount = r.expected(group.reversed())) }
+        val groups = samePrice(txs).filter { isFixed || it.size * 2 >= txs.size }
+        fun found(group: List<Tx>, every: Period, day: LocalDate, varies: Boolean) = group.last().let { last ->
+            Recurring(last.id, shop, categorizer.name(last), last.amount, every, day.toEpochDay(), varies).let { r -> r.copy(amount = r.expected(group.reversed())) }
+        }
+        groups.mapNotNull { group -> period(group, isFixed, false, today)?.let { found(group, it, group.last().time.toDate(), false) to group.size } }.maxByOrNull { it.second }?.first
+            ?: groups.sortedByDescending { it.size }.firstNotNullOfOrNull { group -> aboutRegular(group, isFixed, today)?.let { (every, day) -> found(group, every, day, false) } }
+            ?: period(txs, isFixed, true, today)?.let { found(txs, it, txs.last().time.toDate(), true) }
     }.sortedByDescending { it.amount }
 }
 
@@ -319,13 +320,65 @@ private fun period(txs: List<Tx>, isFixed: Boolean, varies: Boolean, today: Loca
     return every.takeIf { txs.size >= needed && today.toEpochDay() - days.last() <= every.range.last + 7 }
 }
 
+/**
+ * Regular but for one or two that were paid at another time, such as an invoice paid the day it came and not the day it
+ * was due. They must cost the same, and be one for each time. Also gives the latest day that one was paid on time.
+ */
+private fun aboutRegular(txs: List<Tx>, isFixed: Boolean, today: LocalDate): Pair<Period, LocalDate>? {
+    val needed = if (isFixed) 2 else 3
+    if (txs.size <= needed || !isSame(txs.minOf { it.amount }, txs.maxOf { it.amount })) return null
+    for (every in Period.usual.filter { it.span != Span.WEEK }) for (first in txs.reversed()) {
+        val r = Recurring(first.id, "", "", first.amount, every, first.time.toDate().toEpochDay())
+        val near = txs.mapNotNull { tx -> r.dayFor(tx)?.let { tx.id to it } }.toMap()
+        val days = r.spread(txs, near, emptySet()) { false }
+        val onTime = txs.filter { tx -> days[tx.id]?.let { abs(ChronoUnit.DAYS.between(it, tx.time.toDate())) <= ON_TIME_DAYS } == true }
+        val times = days.values.sorted()
+        val isWhole = days.size == txs.size && times.zipWithNext().all { (a, b) -> r.firstAfter(a) == b }
+        if (isWhole && onTime.size >= needed && onTime.size * 2 > txs.size && today <= r.firstAfter(times.last()).plusDays(every.late.toLong())) {
+            return every to days.getValue(onTime.last().id)
+        }
+    }
+    return null
+}
+
+private const val ON_TIME_DAYS = 4L
+
+/** About the same price, so that it is likely to be the same thing. */
+private fun isSame(a: Long, b: Long) = abs(a - b) * 20 <= maxOf(a, b)
+
+/**
+ * [days] is the time each of [txs] is closest to. When two are for the same one and cost the same, one of them is for the
+ * time before or after: an invoice paid when it came, or one that was forgotten. The one that was paid the closest to its
+ * day keeps it. Another price is something else from the same shop. Those that are [fixed] are not moved.
+ */
+private fun Recurring.spread(txs: List<Tx>, days: Map<Long, LocalDate>, skipped: Set<LocalDate>, fixed: (Tx) -> Boolean): Map<Long, LocalDate> {
+    if (varies || days.size < 2) return days
+    val result = days.toMutableMap()
+    val byId = txs.associateBy { it.id }
+    fun off(tx: Tx, day: LocalDate) = ChronoUnit.DAYS.between(day, tx.time.toDate())
+    val extra = days.entries.groupBy({ it.value }, { byId.getValue(it.key) }).flatMap { (day, all) ->
+        val owner = all.minWith(compareBy({ !fixed(it) }, { abs(off(it, day)) }, { it.time }))
+        all.filter { it.id != owner.id && !fixed(it) && !it.isPlanned && isSame(it.amount, owner.amount) }
+    }
+    val start = days.values.min()
+    for (tx in extra.sortedBy { it.time }) {
+        val day = days.getValue(tx.id)
+        val taken = result.values.toSet()
+        // Not much more than the month since, and never so early that it is more likely to be bought twice.
+        val before = generateSequence(start, ::firstAfter).takeWhile { it < day }.lastOrNull()?.takeIf { it !in taken && it !in skipped && off(tx, it) <= every.days * 4 / 3 }
+        val after = firstAfter(day).takeIf { it !in taken && it !in skipped && off(tx, it) >= -every.days * 2 / 3 }
+        listOfNotNull(before, after).minByOrNull { abs(off(tx, it)) }?.let { result[tx.id] = it }
+    }
+    return result
+}
+
 /** The time [tx] is most likely for, however far it is. Rather very late than very early, unless that one is [taken]. */
 private fun Recurring.closest(tx: Tx, taken: Set<LocalDate>): LocalDate {
     val paid = tx.time.toDate()
     val first = LocalDate.ofEpochDay(day)
     val about = every.span.unit.between(first, paid) / every.times
     val near = (about - 2..about + 2).map { every.after(first, it) }
-    return near.last { it <= paid }.takeIf { it >= first && it !in taken } ?: near.minBy { abs(ChronoUnit.DAYS.between(it, paid)) }
+    return near.last { it <= paid }.takeIf { it >= first && it !in taken } ?: near.minWith(compareBy({ it in taken }, { abs(ChronoUnit.DAYS.between(it, paid)) }))
 }
 
 /** The day [tx] was for. Null if that is too far from any. */

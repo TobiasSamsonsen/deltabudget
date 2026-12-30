@@ -29,12 +29,14 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.deltabudget.Ledger
+import app.deltabudget.Parser
 import app.deltabudget.R
 import app.deltabudget.Settings
 import app.deltabudget.Status
 import app.deltabudget.Tx
 import app.deltabudget.isPlanned
 import app.deltabudget.money
+import app.deltabudget.name
 import app.deltabudget.toDate
 import java.time.Instant
 import java.time.LocalDate
@@ -106,24 +108,30 @@ fun LazyListScope.payments(txs: List<Tx>, ledger: Ledger, onClick: (Tx) -> Unit)
         item("day$day") {
             DayHeading(day.title(), money(list.sumOf { ledger.effect(it) }))
         }
-        items(list.size, { "tx${list[it].id}" }) { TxRow(list[it], ledger, onClick) }
+        group { rows(list.size, { "tx${list[it].id}" }) { TxRow(list[it], ledger, onClick) } }
     }
+}
+
+/** "Kiwi", "Kiwi and Oda", or "2 purchases from Kiwi". */
+fun List<Tx>.names(): String {
+    val names = map { it.name }.distinct()
+    return if (names.size == 1) (if (size == 1) names[0] else "$size purchases from ${names[0]}") else names.dropLast(1).joinToString(", ") + " and " + names.last()
 }
 
 /** What a payment does to its day. Money for a purchase is already taken off the purchase itself. */
 fun Ledger.effect(tx: Tx): Long = when {
-    !counts(tx) || purchaseOf(tx) != null -> 0
+    !counts(tx) || purchasesOf(tx).isNotEmpty() -> 0
     tx.incoming -> -tx.amount
     else -> cost(tx)
 }
 
-/** [part] is how much of the payment belongs where it is shown, if not simply all of it. */
+/** With [showDay] it is outside its day, and says which one instead of the time and the app. [part] is how much of the payment belongs where it is shown, if not simply all of it. */
 @Composable
 fun TxRow(tx: Tx, ledger: Ledger, onClick: (Tx) -> Unit, showDay: Boolean = false, part: Long? = null) {
     val categorizing = LocalCategorizing.current
     val isSplit = categorizing.of.split(tx).size > 1
     val counted = ledger.counts(tx)
-    val purchase = ledger.purchaseOf(tx)
+    val purchases = ledger.purchasesOf(tx)
     val paidBack = ledger.received(tx)
     val owed = ledger.owed(tx)
     val notes = listOfNotNull(
@@ -131,20 +139,21 @@ fun TxRow(tx: Tx, ledger: Ledger, onClick: (Tx) -> Unit, showDay: Boolean = fals
             Status.EXCLUDED -> "Not counted"
             Status.DUPLICATE -> "Duplicate, not counted"
             Status.REVIEW -> "Needs a look"
-            else -> null
+            else -> if (counted) null else "Not counted"
         },
-        purchase?.let { "For ${it.payee}" },
+        if (purchases.isEmpty()) null else "For ${purchases.names()}",
         if (paidBack.isEmpty()) {
             null
         } else {
-            val who = paidBack.map { it.payee }.distinct().let { if (it.size == 1) it[0] else "${it.size} people" }
-            "${money(tx.amount, ore = true)}, $who paid ${money(paidBack.sumOf { it.amount }, ore = true)}"
+            val who = paidBack.map { it.name }.distinct().let { if (it.size == 1) it[0] else "${it.size} people" }
+            val back = money(paidBack.sumOf { ledger.share(it, tx) }, ore = true)
+            "${money(tx.amount, ore = true)}, " + if (paidBack.all { Parser.isRefund(it.text) }) "got $back back" else "$who paid $back"
         },
         if (owed > 0) "${money(owed, ore = true)} owed to you" else null,
         if (!isSplit) null else if (part != null) "Part of ${money(tx.amount, ore = true)}" else "Split",
     )
     ListItem(
-        headlineContent = { Text(tx.payee, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        headlineContent = { Text(tx.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingContent = {
             // Until it is settled that there was a payment, there is nothing to categorise.
             val canChange = tx.status == Status.COUNTED || tx.status == Status.EXCLUDED
@@ -158,19 +167,20 @@ fun TxRow(tx: Tx, ledger: Ledger, onClick: (Tx) -> Unit, showDay: Boolean = fals
                     },
             )
         },
-        supportingContent = { Text((listOfNotNull(if (showDay) tx.time.date().title() else if (tx.isPlanned) null else tx.time.clock(), tx.sourceName) + notes).joinToString(" · ")) },
+        supportingContent = { Text(((if (showDay) listOf(tx.time.date().title()) else listOfNotNull(if (tx.isPlanned) null else tx.time.clock(), tx.sourceName)) + notes).joinToString(" · ")) },
         trailingContent = {
             Text(
                 (if (tx.incoming) "+" else "") + money(part?.let(::abs) ?: if (tx.incoming) tx.amount else ledger.cost(tx), ore = true),
                 style = MaterialTheme.typography.titleMedium,
                 color = when {
-                    !counted || purchase != null -> MaterialTheme.colorScheme.onSurfaceVariant
+                    !counted || purchases.isNotEmpty() -> MaterialTheme.colorScheme.onSurfaceVariant
                     tx.incoming -> deltaColor(1)
                     else -> MaterialTheme.colorScheme.onSurface
                 },
                 textDecoration = if (counted || tx.status == Status.REVIEW) null else TextDecoration.LineThrough,
             )
         },
+        colors = inGroup(),
         modifier = Modifier.clickable { onClick(tx) },
     )
 }

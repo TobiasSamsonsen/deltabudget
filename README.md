@@ -4,10 +4,14 @@ An Android app that reads payment notifications from Bulder and Vipps and always
 behind your budget you are, in a permanent notification and a widget.
 
 - **Per day**: a whole day's budget is added at midnight. **Continuous**: it is added every 15 minutes.
-- Money received on Vipps goes back into the budget. Salary and transfers do not, unless turned on.
+- Money received counts only as far as it pays back a purchase, on Vipps, by bank transfer or as a refund. Gifts do not
+  count, and the app tells about each one, so that you can count it or choose a purchase. Salary is left out without
+  asking. Gifts, and salary and other income, can be turned on.
 - Money received is linked to the purchase it pays back, when the amount makes that clear. Otherwise the app
   asks, or you pick people from the purchase, searching by name or amount. It then counts on the day of the
   purchase, and not at all if the purchase is excluded.
+- One payment can pay back several purchases. If someone pays more than a purchase cost, the app asks what the rest was
+  for, and suggests two or three that come to the same together.
 - Paybacks are shown as part of the purchase, which counts, also in its category, as what you paid yourself.
 - Mark a purchase as shared to see what you are still owed.
 - Every payment gets a category by its shop. Several hundred Norwegian shops and chains are known; choose for one
@@ -24,11 +28,15 @@ behind your budget you are, in a permanent notification and a widget.
   takes its place, after asking if it is not clear.
 - Everything about it can be put right: say that a payment is or is not the one, mark it as paid, skip it once, or
   change the price. What you say goes before what the app thinks, and most of it can be undone.
+- One that is paid early or late counts for the time it is meant for, such as an invoice for December paid in November.
 - Any period works, such as every two weeks or every year. For long ones a little is set aside each month.
 - The budget sets recurring payments aside from the start of the month, so that rent or a bill does not make the
   delta fall when it comes. Only a price that differs from what was expected does. Can be turned off.
 - What is left of a month, or overspent, carries over to the next. Months can start on payday.
-- The balance in Bulder's messages is used to find payments there was no notification about.
+- The balance in Bulder's messages is used to find payments there was no notification about. Purchases that the bank
+  rounds up to save the difference are recognised, and left out of it.
+- Asks if a purchase was paid with savings when about as much came into the account around the same time. If it was, it
+  does not count.
 - Add payments by hand, also for earlier days, and correct them later. Removing a payment can be undone.
 - The Budget page tells when a category is close to its limit, and when it is time for a backup.
 - Search, totals per shop, backup to a file and export to a spreadsheet.
@@ -38,7 +46,7 @@ behind your budget you are, in a permanent notification and a widget.
 - Works with any app that posts payments: tap the amount and the name in a notification, and choose words that
   tell paid from received. New ones like it are then read the same way. Bulder, Vipps and Google Wallet have
   presets.
-- Someone asking for money is not a payment, and is not recorded. To ignore other kinds, tap a notification,
+- Someone asking for money is not a payment, and is not recorded. Neither is a new bill. To ignore other kinds, tap a notification,
   choose Ignore and tap the keywords.
 - Suggests how to read notifications of a kind it has not seen, also by comparing them with others from the same
   app. Clear ones are put under "Needs a look" with everything filled in, to confirm or correct. Rules can be
@@ -95,7 +103,7 @@ as `key.b64` and `cert.b64`. Then run this, giving the password of the entry whe
 | `Setup.kt` | What the answers in the setup lead to |
 | `Fixes.kt` | What the user can put right about recurring payments, which goes before what the app thinks |
 | `Planned.kt` | Payments that are added on their day without a notification |
-| `Gaps.kt` | Missed payments, from the balance |
+| `Gaps.kt` | Missed payments, small savings and purchases paid with savings, from the balance |
 | `Backup.kt` | Backup and spreadsheet formats |
 | `PaymentListener.kt` | Receives the notifications |
 | `Surfaces.kt` | Notification, widget and the 15 minute tick |

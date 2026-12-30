@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,12 +34,14 @@ import app.deltabudget.R
 import app.deltabudget.Settings
 import app.deltabudget.Tx
 import app.deltabudget.Usual
+import app.deltabudget.bills
 import app.deltabudget.breakdown
 import app.deltabudget.money
 import app.deltabudget.notable
 import app.deltabudget.usual
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -66,7 +67,7 @@ private fun month(settings: Settings, ledger: Ledger, now: Long, month: YearMont
     val quarter = now / 900_000
     return remember(categorizer, month, quarter) {
         Month(
-            breakdown(ledger, categorizer, settings.window(month)), usual(settings, ledger, categorizer, now, month),
+            breakdown(ledger, categorizer, settings.window(month), bills(settings, ledger, now.date(), ZoneId.systemDefault())::time), usual(settings, ledger, categorizer, now, month),
             month == settings.monthOf(now.date()),
         )
     }
@@ -107,29 +108,30 @@ fun SpendingScreen(
                 }
             }
         }
-        if (unsorted > 0) item("sort") {
-            InfoCard(onSort) {
-                Text(if (unsorted == 1) "1 shop needs a category" else "$unsorted shops need a category", style = MaterialTheme.typography.titleMedium)
-                Hint("One tap sorts all payments to a shop")
+        group {
+            if (unsorted > 0) row("sort") {
+                GroupRow(if (unsorted == 1) "1 shop needs a category" else "$unsorted shops need a category", "One tap sorts all payments to a shop", R.drawable.ic_help, onClick = onSort)
             }
+            if (month == current) row("recurring") { RecurringRow(settings, ledger, now, onRecurring) }
         }
-        if (month == current) item("recurring") { RecurringCard(settings, ledger, now, onRecurring) }
         if (rows.isEmpty() && m.spending.received.isEmpty()) item("none") { Heading("No payments", "There are none that count this month.") }
-        items(rows.size, { "c${rows[it].id}" }) {
-            val row = rows[it]
-            val limit = categorizer[row.id]?.limitFor(month)
-            CategoryRow(
-                categorizer[row.id]?.emoji ?: UNKNOWN, categorizer.name(row.id), row.total,
-                if (largest > 0) row.total.toFloat() / largest else 0f,
-                listOfNotNull(
-                    if (whole > 0 && row.total > 0) "${(row.total * 100.0 / whole).roundToInt()} %" else null,
-                    if (limit != null) limitText(row.total, limit) else m.compareBriefly(row.id, row.total),
-                ).joinToString(" · "),
-                isOver = limit != null && row.total > limit,
-            ) { onCategory(row.id) }
-        }
-        if (m.spending.received.isNotEmpty()) item("received") {
-            CategoryRow("💰", "Money received", m.spending.receivedTotal, null, "Goes back into the budget", false, null)
+        group {
+            rows(rows.size, { "c${rows[it].id}" }) {
+                val row = rows[it]
+                val limit = categorizer[row.id]?.limitFor(month)
+                CategoryRow(
+                    categorizer[row.id]?.emoji ?: UNKNOWN, categorizer.name(row.id), row.total,
+                    if (largest > 0) row.total.toFloat() / largest else 0f,
+                    listOfNotNull(
+                        if (whole > 0 && row.total > 0) "${(row.total * 100.0 / whole).roundToInt()} %" else null,
+                        if (limit != null) limitText(row.total, limit) else m.compareBriefly(row.id, row.total),
+                    ).joinToString(" · "),
+                    isOver = limit != null && row.total > limit,
+                ) { onCategory(row.id) }
+            }
+            if (m.spending.received.isNotEmpty()) row("received") {
+                CategoryRow("💰", "Money received", m.spending.receivedTotal, null, "Goes back into the budget", false, null)
+            }
         }
     }
 }
@@ -180,18 +182,21 @@ fun CategoryScreen(settings: Settings, ledger: Ledger, now: Long, month: YearMon
                     UsedBar(total.total.toFloat() / limit, if (isOver) colorResource(R.color.negative) else MaterialTheme.colorScheme.primary)
                     Text(limitText(total.total, limit), color = if (isOver) deltaColor(-1) else MaterialTheme.colorScheme.onSurface)
                 }
-                m.compare(id, total.total)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                if (category != null) OutlinedButton({ limiting = true }) { Text(if (limit == null) "Set a limit" else "Change the limit") }
+                m.compare(id, total.total)?.let { Hint(it) }
             }
         }
-        val days = total.entries.sortedByDescending { it.tx.time }.groupBy { it.tx.time.date() }
-        days.forEach { (day, entries) ->
-            item("day$day") {
-                DayHeading(day.title(), money(entries.sumOf { it.amount }))
+        if (category != null) group {
+            row("limit") {
+                if (limit == null) GroupRow("Set a limit", "To be told when it is nearly used up", R.drawable.ic_add) { limiting = true }
+                else GroupRow("Change the limit", "Now ${money(limit)} a month", R.drawable.ic_edit) { limiting = true }
             }
-            items(entries.size, { "tx${entries[it].tx.id}" }) { TxRow(entries[it].tx, ledger, onOpen, part = entries[it].amount) }
         }
-        if (days.isEmpty()) item("none") { Heading("No payments", "There are none in this category this month.") }
+        // The days are told in the rows, as few of them have more than one payment.
+        val entries = total.entries.sortedByDescending { it.tx.time }
+        group(if (entries.size == 1) "1 payment" else "${entries.size} payments") {
+            rows(entries.size, { "tx${entries[it].tx.id}" }) { TxRow(entries[it].tx, ledger, onOpen, showDay = true, part = entries[it].amount) }
+        }
+        if (entries.isEmpty()) item("none") { Heading("No payments", "There are none in this category this month.") }
     }
     if (limiting && category != null) LimitDialog(category, month, settings.title(month)) { limiting = false }
 }

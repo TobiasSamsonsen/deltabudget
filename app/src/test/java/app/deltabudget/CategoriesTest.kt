@@ -23,6 +23,24 @@ class CategoriesTest {
         "Apotek 1 Sentrum" to "health", "SATS Colosseum" to "health", "ODEON KINO STORO" to "fun", "Norwegian Air Shuttle" to "travel",
     )
 
+    @Test fun namesAreWrittenInManyWays() = check(
+        "BK 1234 Storgata" to "eating", "Nordby BK" to null, "BK" to null, "Vipps*elkjoep nettbutikk" to "shopping", "Vaernesekspressen" to "transport",
+        "Studentsamskipnaden i Fjellby" to "home", "Samfundet i Fjellby" to "fun", "Vipps*gigahost AS" to "subscriptions", "Coca Cola Europacific" to "eating",
+    )
+
+    @Test fun oneNameForEachChain() {
+        for (names in listOf("REMA 1000 Torget" to "Rema Havna", "COOP EXTRA SENTRUM" to "Extra Bryggen", "Elkjøp" to "Elkjoep nettbutikk", "BK 1234 Storgata" to "Burger King Torget")) {
+            assertEquals(Shops.key(names.first), Shops.key(names.second))
+        }
+        // What was kept under an older name is still about the same shop
+        listOf("REMA 1000 Torget", "Extra", "Polet", "BK 1234 Storgata", "Kafé Nord 12", "123", "H&M", "Max", "Ola Utleier", "Vipps*Kari").forEach { assertEquals(it, Shops.key(it), Shops.key(Shops.key(it))) }
+        val old = Settings(shopRules = listOf(ShopRule("rema 1000", "fun"), ShopRule("rema", "gifts"), ShopRule("ukjent sted", "home")), notRecurring = setOf("extra")).repaired()
+        assertEquals(listOf(ShopRule("rema 1000", "gifts"), ShopRule("ukjent sted", "home")), old.shopRules)
+        assertEquals(setOf("coop extra"), old.notRecurring)
+        assertEquals("gifts", Shops.category("Rema Havna", mapOf("rema 1000" to "gifts")))
+        assertEquals(old, old.repaired())
+    }
+
     @Test fun longerNamesWin() = check(
         "OBS BYGG HAUGENSTUA" to "home", "Coop Byggmix" to "home", "OBS HAUGENSTUA" to "groceries", "Extra Leker" to "gifts", "Uber" to "transport", "Bolt Food" to "eating",
     )
@@ -51,6 +69,13 @@ class CategoriesTest {
         assertNull(Shops.category("Nabolaget", mapOf("nabo" to "fun")))
         // Learned before the chain was known to the app
         assertEquals("fun", Shops.category("KIWI STORGATA", mapOf("kiwi storgata" to "fun")))
+    }
+
+    @Test fun namesAreShownWithoutWhoTookThePayment() {
+        mapOf(
+            "Vipps*Kari Nordmann" to "Kari Nordmann", "Vipps*vipps*Kari Nordmann" to "Kari Nordmann", "PayPal_*Ola Nordmann" to "Ola Nordmann",
+            "KIWI 505" to "KIWI 505", "Vipps" to "Vipps", "Vipps*" to "Vipps*", "Google Play Apps" to "Google Play Apps",
+        ).forEach { (payee, name) -> assertEquals(name, Shops.shown(payee)) }
     }
 
     @Test fun limitsApplyFromAMonth() {

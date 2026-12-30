@@ -98,7 +98,7 @@ class Bills(private val settings: Settings, private val ledger: Ledger, today: L
     }
 
     /** When [tx] counts. Rent for the 1st can be paid on the 31st, and belongs to the month it is for even so. */
-    fun time(tx: Tx): Long = moved[(ledger.purchaseOf(tx) ?: tx).id] ?: ledger.time(tx)
+    fun time(tx: Tx): Long = moved[(ledger.purchasesOf(tx).firstOrNull() ?: tx).id] ?: ledger.time(tx)
 }
 
 /** The last one worked out. Many months are asked for with the same settings and payments. */

@@ -4,7 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -23,10 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -34,6 +30,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.deltabudget.DeltaWidget
 import app.deltabudget.Mode
+import app.deltabudget.R
 import app.deltabudget.Settings
 import app.deltabudget.Snapshot
 import app.deltabudget.emptyMonths
@@ -56,92 +53,77 @@ fun SettingsScreen(settings: Settings, s: Snapshot, onRules: () -> Unit, onCateg
     var dialog by rememberSaveable { mutableStateOf<Dialog?>(null) }
     var hasAccess by remember { mutableStateOf(hasListenerAccess(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { hasAccess = hasListenerAccess(context) }
-    val inset = Modifier.padding(horizontal = 16.dp)
 
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        Section("Budget")
-        LinkRow("Monthly budget", settings.budgetFor(month).let { if (it == 0L) "Not set" else money(it) } +
-            if (s.setAside > 0) ", with ${money(s.setAside)} set aside for recurring payments" else "") {
-            dialog = Dialog.BUDGET
-        }
-        Text("When it is added", inset.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
-        Segments(listOf("Per day", "Continuous"), settings.mode.ordinal, inset.padding(vertical = 8.dp)) { i -> repo.update { it.copy(mode = Mode.entries[i]) } }
-        Hint(if (settings.mode == Mode.DAILY) "You get a whole day’s budget at midnight" else "Your budget grows a little every 15 minutes", inset)
-        LinkRow("Month starts on", if (settings.monthStart == 1) "The 1st" else "Day ${settings.monthStart}, now ${settings.title(month)}") {
-            dialog = Dialog.MONTH
-        }
-        SwitchItem("Carry over between months", "What is left, or overspent, moves on to the next month", settings.carryOver) { on ->
-            repo.update { it.copy(carryOver = on) }
-        }
-        SwitchItem(
-            "Set aside recurring payments",
-            "Bills and subscriptions you have confirmed do not make the delta fall when they come. The rest of the budget is spread over the days.",
-            settings.setAside,
-        ) { on -> repo.update { it.copy(setAside = on) } }
-        val isReset = month.toString() in settings.carryResets
-        if (settings.carryOver && (s.carried != 0L || isReset)) {
-            LinkRow(
-                if (isReset) "Started this month from zero" else "Carried over ${money(s.carried, sign = true)}",
-                if (isReset) "Tap to carry over after all" else "Tap to start this month from zero instead",
-            ) {
-                repo.carryInto(month, isReset)
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+        Arrangement.spacedBy(24.dp),
+    ) {
+        Group("Budget") {
+            GroupRow(
+                "Monthly budget", settings.budgetFor(month).let { if (it == 0L) "Not set" else money(it) } +
+                    if (s.setAside > 0) " · ${money(s.setAside)} set aside" else "", R.drawable.ic_wallet,
+            ) { dialog = Dialog.BUDGET }
+            GroupBox {
+                Text("When it is added", style = MaterialTheme.typography.bodyLarge)
+                Segments(listOf("Per day", "Continuous"), settings.mode.ordinal) { i -> repo.update { it.copy(mode = Mode.entries[i]) } }
+                Hint(if (settings.mode == Mode.DAILY) "You get a whole day’s budget at midnight" else "Your budget grows a little every 15 minutes")
             }
-        }
-        LinkRow("Count from", "${LocalDate.ofEpochDay(settings.startDay).title()}. What is from before it is not part of the budget.") {
-            dialog = Dialog.START
-        }
-
-        Section("Reading payments")
-        LinkRow(
-            "Notification access",
-            if (hasAccess) "Allowed" else "Not allowed, so no payments are found. Tap to allow.",
-            if (hasAccess) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-        ) { openListenerSettings(context) }
-        val names = remember(settings.sources) { settings.sources.mapNotNull { appLabel(context, it) }.sorted() }
-        LinkRow("Apps to read", names.joinToString().ifEmpty { "None installed" }) { dialog = Dialog.APPS }
-        val rules = settings.noteRules.size + settings.rules.size
-        LinkRow(
-            "Rules",
-            "How notifications are read, and what to ignore or exclude" + when (rules) {
-                0 -> ""
-                1 -> ". 1 of your own."
-                else -> ". $rules of your own."
-            },
-            onClick = onRules,
-        )
-
-        Section("Spending")
-        LinkRow("Categories", "Names, limits and the shops in them", onClick = onCategories)
-
-        Section("History")
-        LinkRow("Graph of a month", settings.monthGraph.title) { dialog = Dialog.GRAPH }
-
-        Section("Money you receive")
-        SwitchItem("Count Vipps", "When a friend pays their share, it goes back into your budget", settings.countVipps) { on ->
-            repo.update { it.copy(countVipps = on) }
-        }
-        SwitchItem("Count other income", "Salary and transfers. Refunds always count.", settings.countOtherIncome) { on ->
-            repo.update { it.copy(countOtherIncome = on) }
-        }
-
-        Section("Delta bar")
-        SwitchItem("Show as a notification", "Silent, and always there", settings.showNotification) { on ->
-            repo.update { it.copy(showNotification = on) }
-        }
-        if (settings.showNotification) {
-            SwitchItem("Include the latest payment", "Change its category or split it from the notification. Hidden while the phone is locked.", settings.showLatest) { on ->
-                repo.update { it.copy(showLatest = on) }
+            GroupSwitch("Set aside recurring payments", "What is left to spend does not fall when rent and bills are paid", R.drawable.ic_repeat, settings.setAside) { on ->
+                repo.update { it.copy(setAside = on) }
             }
+            GroupRow("Categories", "Names, limits and the shops in them", R.drawable.ic_label, onClick = onCategories)
         }
-        val widgets = AppWidgetManager.getInstance(context)
-        if (widgets.isRequestPinAppWidgetSupported) {
-            LinkRow("Add the widget", "Shows it on your home screen") {
-                widgets.requestPinAppWidget(ComponentName(context, DeltaWidget::class.java), null, null)
+
+        Group("Months") {
+            GroupRow("Month starts on", if (settings.monthStart == 1) "The 1st" else "Day ${settings.monthStart} · now ${settings.title(month)}", R.drawable.ic_calendar) {
+                dialog = Dialog.MONTH
+            }
+            GroupRow("Count from", LocalDate.ofEpochDay(settings.startDay).title(), R.drawable.ic_flag) { dialog = Dialog.START }
+            GroupSwitch("Carry over between months", "What is left, or overspent, moves on to the next month", R.drawable.ic_forward, settings.carryOver) { on ->
+                repo.update { it.copy(carryOver = on) }
+            }
+            CarryRow(settings, s)
+            GroupRow("Graph of a month", settings.monthGraph.title, R.drawable.ic_graph) { dialog = Dialog.GRAPH }
+        }
+
+        Group("Reading payments") {
+            GroupRow(
+                "Notification access", if (hasAccess) "Allowed" else "Not allowed, so no payments are found. Tap to allow.", R.drawable.ic_notifications,
+                textColor = if (hasAccess) null else MaterialTheme.colorScheme.error,
+            ) { openListenerSettings(context) }
+            val names = remember(settings.sources) { settings.sources.mapNotNull { appLabel(context, it) }.sorted() }
+            GroupRow("Apps to read", names.joinToString().ifEmpty { "None installed" }, R.drawable.ic_apps) { dialog = Dialog.APPS }
+            val rules = settings.noteRules.size + settings.rules.size
+            GroupRow("Rules", "What to read, ignore or exclude" + if (rules == 0) "" else " · $rules of your own", R.drawable.ic_rules, onClick = onRules)
+        }
+
+        Group("Money you receive") {
+            GroupSwitch("Count gifts", "Money from people that does not pay back a purchase", R.drawable.ic_gift, settings.countGifts) { on ->
+                repo.update { it.copy(countGifts = on) }
+            }
+            GroupSwitch("Count other income", "Salary, transfers, and refunds for something the app does not know of", R.drawable.ic_received, settings.countOtherIncome) { on ->
+                repo.update { it.copy(countOtherIncome = on) }
             }
         }
 
-        Section("Your data")
-        DataRows(settings.lastBackup)
+        Group("Delta bar") {
+            GroupSwitch("Show as a notification", "Silent, and always there", R.drawable.ic_delta, settings.showNotification) { on ->
+                repo.update { it.copy(showNotification = on) }
+            }
+            if (settings.showNotification) {
+                GroupSwitch("Include the latest payment", "To change its category or split it from there. Hidden while the phone is locked.", R.drawable.ic_receipt, settings.showLatest) { on ->
+                    repo.update { it.copy(showLatest = on) }
+                }
+            }
+            val widgets = AppWidgetManager.getInstance(context)
+            if (widgets.isRequestPinAppWidgetSupported) {
+                GroupRow("Add the widget", "Shows it on your home screen", R.drawable.ic_widget) {
+                    widgets.requestPinAppWidget(ComponentName(context, DeltaWidget::class.java), null, null)
+                }
+            }
+        }
+
+        Group("Your data") { DataRows(settings.lastBackup) }
     }
 
     when (dialog) {
@@ -153,18 +135,6 @@ fun SettingsScreen(settings: Settings, s: Snapshot, onRules: () -> Unit, onCateg
         null -> Unit
     }
 }
-
-@Composable
-private fun Section(title: String) = Text(
-    title,
-    Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 4.dp).semantics { heading() },
-    MaterialTheme.colorScheme.primary,
-    style = MaterialTheme.typography.titleSmall,
-)
-
-@Composable
-private fun LinkRow(title: String, text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant, onClick: () -> Unit) =
-    ListItem({ Text(title) }, Modifier.clickable(onClick = onClick), supportingContent = { Text(text, color = color) })
 
 @Composable
 private fun BudgetDialog(settings: Settings, month: YearMonth, onClose: () -> Unit) {

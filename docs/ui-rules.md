@@ -17,16 +17,17 @@ directly. If a part lacks something, extend the part.
 | For | Use | Not |
 |---|---|---|
 | Text that explains what is next to it | `Hint` | `Text` with its own style and colour |
-| A heading in a list, and an empty list | `Heading` | |
+| An empty list, or what is above all groups | `Heading` | |
 | Payments under a day | `DayHeading` | |
 | A small label with a value | `Figure` | |
 | The state of things, in one large number | `HeroCard` | `Card` |
 | Telling something, perhaps leading to more | `InfoCard` | `Card` |
 | Asking the user for something | `QuestionCard` | `OutlinedCard` |
-| One of several choices, or something to change, on a page or sheet | `ChoiceCard` | `OutlinedCard` |
-| Adding to a list | `AddRow`, last in the list or right above it | a button |
-| On or off, in a list | `SwitchItem` | |
-| On or off, several of many, one of many, in a sheet or pop-up | `SwitchRow`, `CheckRow`, `RadioRow` | `ListItem` |
+| One of several choices, or something to change, on a page | `ChoiceCard` | `OutlinedCard` |
+| Rows that belong together, on a page or in a sheet | `Group`, or `group` in a list that can be long, with `GroupRow`, `GroupSwitch` and `GroupBox` | loose rows, a card for each, a `ListItem` without `inGroup` |
+| Adding to a list | `AddRow`, last in the group or in its own right above it | a button |
+| Removing one in a list | `RemoveButton`, at the end of its row | |
+| On or off, several of many, one of many, in a pop-up | `SwitchRow`, `CheckRow`, `RadioRow` | `ListItem` |
 | Choosing one, which closes the pop-up | `ChooseRow` | `ListItem` |
 | Two to six short choices | `Segments` | `SegmentedButton` |
 | An amount | `MoneyField`, filled in with `plainMoney` | `OutlinedTextField` |
@@ -45,6 +46,13 @@ directly. If a part lacks something, extend the part.
 - A page answers one question. What answers it is at the top, and only one thing on it is the largest.
 - Order on a page: the state of things, what the app asks about, what is coming, then the list.
 - A page opened from a tab has a back arrow and the name of what was tapped. The tab stays selected.
+- All rows are in groups. What a group is about is its title. Nothing lies loose on a page, and there is no button for what
+  can be a row.
+- Rows in a group all start with an icon or emoji, or none of them do. An icon is for one thing only: the same in the
+  settings, on a page and in a sheet.
+- A setting shows what it is set to. What it means is explained where it is changed.
+- The Budget page asks one question at a time, those that decide whether the numbers are right first. How many are left is said below.
+- Payments are under their day, except where few days have more than one, as in a category. Then the row says the day.
 - Tap a row or card to open what it is about. The whole of it can be tapped, not only its text.
 - What one is about opens as a sheet. What is only one question opens as a pop-up. What has a list of its own opens as a
   page.
@@ -56,7 +64,8 @@ directly. If a part lacks something, extend the part.
 - `OutlinedButton` for other things to do. `TextButton` for saying no, for removing, and in pop-ups.
 - On a card the filled one is first. In a pop-up, and at the end of a row, it is last. Material does the same.
 - Saying no to something the app suggests is "Not now" when it asks again later, and "No" when it does not.
-- In a sheet, all that can be done with the thing is together at the bottom, with Remove last.
+- In a sheet, what can be done with the thing is rows in a `Group`. What most people come for is first,
+  corrections are behind “Something wrong?”, and Remove is last in a group of its own.
 - A value that is chosen in another pop-up, such as a day, is a full-width `OutlinedButton` that shows the value.
 
 ## Pop-ups
@@ -85,6 +94,7 @@ directly. If a part lacks something, extend the part.
 |---|---|
 | payment | anything recorded, both paid and received |
 | purchase | a payment that can be paid back |
+| gift | money received that does not pay back a purchase |
 | recurring payment | rent, bills and subscriptions |
 | set aside | kept for recurring payments, so not part of what is left |
 | count | is part of the budget |
@@ -99,6 +109,21 @@ directly. If a part lacks something, extend the part.
   pop-ups and headings has one after every sentence.
 - Parts of a line are separated by " · ". Quotes are “ ” and the apostrophe is ’.
 - An empty list says what is missing and when it will be there. It is never blank.
+
+## What counts
+
+- Money received counts only as far as it pays back a purchase that counts. All else is left out until the user says
+  otherwise, whichever app told of it. What is left to spend never grows by surprise.
+- What is left out is told of (`unexplainedGifts`), except for salary and income without a name.
+- One payment can pay back several purchases (`Tx.purchases`). What is left over does not count until it has a purchase.
+- What a shop reserved and let go is a refund, so the purchase costs nothing. A new bill is no payment.
+- All pages use `Ledger.net` or `Ledger.cost`, and `Bills.time` for when, so that they add up to the same.
+
+## Names
+
+- A payment is shown by `Tx.name`, which leaves out who took the payment: “Vipps*Kari Nordmann” is Kari Nordmann. `payee` is
+  only for rules and for telling shops apart.
+- Nothing is said twice. A notification is shown when it says more than the name and the amount.
 
 ## Amounts and dates
 

@@ -171,12 +171,16 @@ fun Settings.adjusting(due: Due, today: LocalDate): Settings =
 
 /** What can be stored or restored but not worked with is left out or put right, so that the app always opens. */
 fun Settings.repaired(): Settings = copy(
+    // What the shops are known by can have changed with the app.
+    shopRules = shopRules.map { it.copy(shop = Shops.key(it.shop)) }.asReversed().distinctBy { it.shop }.asReversed(),
+    notRecurring = notRecurring.mapTo(mutableSetOf(), Shops::key),
     budgets = budgets.filter { (month, budget) -> isMonth(month) && budget in 0..MAX_AMOUNT },
     carryResets = carryResets.filterTo(mutableSetOf(), ::isMonth),
     startDay = startDay.coerceIn(0, LAST_DAY),
     monthStart = monthStart.coerceIn(1, 28),
     recurring = recurring.filter { it.amount in 1..MAX_AMOUNT && it.id != NONE }.distinctBy { it.id }.map { r ->
         r.copy(
+            shop = Shops.key(r.shop), shops = r.shops.mapTo(mutableSetOf(), Shops::key), notShops = r.notShops.mapTo(mutableSetOf(), Shops::key),
             every = r.every.copy(times = r.every.times.coerceIn(1, MAX_TIMES)),
             day = r.day.coerceIn(0, LAST_DAY),
             since = r.since.takeIf(::isMonth).orEmpty(),

@@ -108,11 +108,11 @@ class Repo(private val context: Context) {
     fun editRecurring(r: Recurring, today: LocalDate) = update { it.editing(r, ledger.value, today) }
 
     /** See [linking]. */
-    fun link(r: Recurring, tx: Tx) = fix("${tx.payee} is ${r.name}", { it.linking(r, tx, ledger.value) })
+    fun link(r: Recurring, tx: Tx) = fix("${tx.name} is ${r.name}", { it.linking(r, tx, ledger.value) })
 
     /** See [unlinking]. One the app has added is removed instead. */
     fun unlink(r: Recurring, tx: Tx) =
-        if (tx.isPlanned) remove(tx) else fix("${tx.payee} is not ${r.name}", { it.unlinking(r, tx, ledger.value) })
+        if (tx.isPlanned) remove(tx) else fix("${tx.name} is not ${r.name}", { it.unlinking(r, tx, ledger.value) })
 
     fun decline(r: Recurring, tx: Tx, shop: String) = update { it.declining(r, tx, shop) }
 
@@ -137,7 +137,7 @@ class Repo(private val context: Context) {
 
     fun onNotification(note: Note) {
         if (note.pkg !in settings.value.sources || note.text.isBlank()) return
-        if (notes.value.none(note::repeats)) {
+        if (!note.isIn(notes.value)) {
             db.insert(note)
             _notes.value = db.notes()
         }
@@ -149,38 +149,38 @@ class Repo(private val context: Context) {
 
     /** Records what the user says [note] means, in place of what the app made of it. */
     fun record(note: Note, amount: Long, incoming: Boolean, name: String, count: Boolean) {
-        val old = txs.find { note.repeats(it.key, it.time, it.text) }
+        val old = note.recorded(txs)
         val status = when {
             count -> Status.COUNTED
             old?.status == Status.DUPLICATE -> Status.DUPLICATE
             else -> Status.EXCLUDED
         }
+        val turned = old != null && old.incoming != incoming
         val tx = (old ?: Tx(0, note.time, 0, incoming, "", note.pkg, note.appName, note.text, note.key, status))
-            .copy(amount = amount, payee = name, status = status).withValidParts()
-        when {
-            old != null && old.incoming == incoming -> db.update(tx)
-            old != null -> db.update(tx.copy(incoming = incoming, linkedTo = null, askLink = false, shares = 1).withValidParts())
-            incoming && count && tx.viaVipps -> db.insert(linked(tx, ledger.value))
-            else -> db.insert(tx)
-        }
+            .copy(amount = amount, payee = name, status = status, incoming = incoming)
+            .let { if (turned) it.payingBack(emptyList()).copy(askLink = false, shares = 1) else it }.withValidParts()
+        // One the user has counted already stays so.
+        val asks = incoming && count && tx.viaVipps && (turned || old?.status != Status.COUNTED)
+        val new = if (asks) received(tx, ledger.value, settings.value.countsByItself(tx)) else tx
+        if (old != null) db.update(new) else db.insert(new)
         reload()
     }
 
     /** Removes what was recorded for [note], if anything. */
     fun ignore(note: Note) {
-        txs.find { note.repeats(it.key, it.time, it.text) }?.let { edit(it.copy(status = Status.IGNORED)) }
+        note.recorded(txs)?.let { edit(it.copy(status = Status.IGNORED)) }
     }
 
     /** From now on. */
     fun addNoteRule(rule: NoteRule, replacing: NoteRule? = null) = update { it.copy(noteRules = it.noteRules.with(rule, replacing)) }
 
-    /** [gap] is given when this is the payment that explains it. */
-    fun addManual(amount: Long, incoming: Boolean, payee: String, time: Long, gap: Gap? = null, category: String? = null) {
+    /** [gap] is given when this is the payment that explains it. [count] is for money received; see [received]. */
+    fun addManual(amount: Long, incoming: Boolean, payee: String, time: Long, gap: Gap? = null, category: String? = null, count: Boolean = true) {
         // Not from [time], which can be the same for several that are added afterwards.
         val key = if (gap != null) "$GAP_KEY${gap.id}" else "$MANUAL${System.currentTimeMillis()}"
         val tx = Tx(0, time, amount, incoming, payee, MANUAL, "Added by you", "", key, Status.COUNTED, category = category)
         val excluded = settings.value.rules.any { it.matches(tx) }
-        db.insert(if (excluded) tx.copy(status = Status.EXCLUDED) else tx)
+        db.insert(if (excluded) tx.copy(status = Status.EXCLUDED) else if (incoming && !count) received(tx, ledger.value, false) else tx)
         reload()
     }
 
@@ -190,7 +190,30 @@ class Repo(private val context: Context) {
     /** Takes the payment away, with the chance to regret it. */
     fun remove(tx: Tx) {
         edit(tx.copy(status = Status.IGNORED))
-        changes.tryEmit(Change("${tx.payee} is removed", tx.id, { txs.find { it.id == tx.id }?.let { edit(it.copy(status = tx.status)) } }))
+        changes.tryEmit(Change("${tx.name} is removed", tx.id, { txs.find { it.id == tx.id }?.let { edit(it.copy(status = tx.status)) } }))
+    }
+
+    /** Whether [tx] was paid or received, when the app got it wrong or did not know. */
+    fun setDirection(tx: Tx, incoming: Boolean) {
+        val new = tx.payingBack(emptyList()).copy(incoming = incoming, askLink = false, shares = 1).withValidParts()
+        val asked = tx.status == Status.REVIEW || tx.askLink || tx.status == Status.COUNTED
+        edit(if (!asked) new else if (incoming) received(new, ledger.value, settings.value.countsByItself(new)) else new.copy(status = Status.COUNTED))
+    }
+
+    /** [tx] was not for a purchase. It is only a gain if the user wants it to [count]. */
+    fun gift(tx: Tx, count: Boolean) {
+        edit(tx.payingBack(emptyList()).copy(status = if (count) Status.COUNTED else Status.EXCLUDED, askLink = false))
+        changes.tryEmit(
+            Change("${money(tx.amount, ore = true)} " + if (count) "counts" else "does not count", tx.id, {
+                txs.find { it.id == tx.id }?.let { edit(it.payingBack(tx.purchases).copy(status = tx.status, askLink = tx.askLink)) }
+            }),
+        )
+    }
+
+    /** [tx] was paid with savings, so it is not taken from the budget. */
+    fun fromSavings(tx: Tx) {
+        edit(tx.copy(status = Status.EXCLUDED))
+        changes.tryEmit(Change("${tx.name} does not count", tx.id, { txs.find { it.id == tx.id }?.let { edit(it.copy(status = tx.status)) } }))
     }
 
     /** See [removing]. */
@@ -237,15 +260,22 @@ class Repo(private val context: Context) {
         )
     }
 
-    /** Says what money received was for; null if it was not for a purchase. */
+    /** Says what money received was for; null if it was not for a purchase. See [paying] for when it already has one. */
     fun link(tx: Tx, purchase: Tx?) {
-        val counts = when {
-            purchase != null -> true
-            // A bank transfer that only counted because it paid something back.
-            tx.linkedTo != null -> settings.value.countsByItself(tx)
-            else -> tx.status == Status.COUNTED
-        }
-        edit(tx.copy(linkedTo = purchase?.id, askLink = false, status = if (counts) Status.COUNTED else Status.EXCLUDED))
+        if (purchase != null) return linkAll(ledger.value.paying(tx, purchase), null)
+        // A bank transfer that only counted because it paid something back.
+        val counts = if (tx.linkedTo != null) settings.value.countsByItself(tx) else tx.status == Status.COUNTED
+        edit(tx.payingBack(emptyList()).copy(askLink = false, status = if (counts) Status.COUNTED else Status.EXCLUDED))
+    }
+
+    /** [tx] pays back all of [purchases], or those it already has if that is null. */
+    fun linkAll(tx: Tx, purchases: List<Tx>?) =
+        edit((if (purchases == null) tx else tx.payingBack(purchases.map { it.id })).copy(askLink = false, status = Status.COUNTED))
+
+    /** [tx] was not for [purchase], but can still be for others. */
+    fun unlink(tx: Tx, purchase: Tx) {
+        val others = ledger.value.purchasesOf(tx).filter { it.id != purchase.id }
+        if (others.isEmpty()) link(tx, null) else edit(tx.payingBack(others.map { it.id }))
     }
 
     /** Someone paid their share in a way there was no notification about, such as cash. */
@@ -260,11 +290,11 @@ class Repo(private val context: Context) {
         db.update(purchase.copy(shares = people))
         _ledger.value = Ledger(db.all())
         if (people > 1) {
-            txs.filter { it.incoming && it.status == Status.COUNTED && it.linkedTo == null && it.time >= purchase.time }
+            txs.filter { it.incoming && (it.status == Status.COUNTED || it.askLink && it.status == Status.EXCLUDED) && it.linkedTo == null && it.time >= purchase.time }
                 .sortedBy { it.time }
                 .forEach { tx ->
                     if (match(tx, ledger.value).clear?.id == purchase.id) {
-                        db.update(tx.copy(linkedTo = purchase.id, askLink = false))
+                        db.update(tx.payingBack(listOf(purchase.id)).copy(askLink = false, status = Status.COUNTED))
                         _ledger.value = Ledger(db.all())
                     }
                 }
@@ -383,14 +413,14 @@ private const val PLANS = 4
 private const val NOTES_KEPT = 200
 private const val NOTE_DAYS = 45
 
-private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", null, 4) {
+private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", null, 5) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE tx (id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER NOT NULL, amount INTEGER NOT NULL,
                incoming INTEGER NOT NULL, payee TEXT NOT NULL, source TEXT NOT NULL, sourceName TEXT NOT NULL,
                text TEXT NOT NULL, key TEXT NOT NULL, status TEXT NOT NULL, duplicateOf INTEGER)""",
         )
-        onUpgrade(db, 1, 4)
+        onUpgrade(db, 1, 5)
     }
 
     /** Each version adds to the one before, so that a new database takes the same steps as an old one. */
@@ -416,6 +446,7 @@ private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", nu
             db.execSQL("ALTER TABLE tx ADD COLUMN category TEXT")
             db.execSQL("ALTER TABLE tx ADD COLUMN parts TEXT NOT NULL DEFAULT ''")
         }
+        if (oldVersion < 5) db.execSQL("ALTER TABLE tx ADD COLUMN alsoFor TEXT NOT NULL DEFAULT ''")
     }
 
     /** Newest first. */
@@ -436,6 +467,7 @@ private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", nu
                     status = Status.valueOf(c.getString(col("status"))),
                     duplicateOf = col("duplicateOf").let { if (c.isNull(it)) null else c.getLong(it) },
                     linkedTo = col("linkedTo").let { if (c.isNull(it)) null else c.getLong(it) },
+                    alsoFor = c.getString(col("alsoFor")).split(',').mapNotNull(String::toLongOrNull),
                     askLink = c.getInt(col("askLink")) == 1,
                     shares = c.getInt(col("shares")),
                     category = c.getString(col("category")),
@@ -486,6 +518,7 @@ private class Db(context: Context) : SQLiteOpenHelper(context, "payments.db", nu
         put("status", tx.status.name)
         put("duplicateOf", tx.duplicateOf)
         put("linkedTo", tx.linkedTo)
+        put("alsoFor", tx.alsoFor.joinToString(","))
         put("askLink", tx.askLink)
         put("shares", tx.shares)
         put("category", tx.category)

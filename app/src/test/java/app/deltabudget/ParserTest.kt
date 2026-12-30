@@ -37,6 +37,12 @@ class ParserTest {
         parse("\uD83C\uDF89 Inntekt har landet på konto!", "Du har fått utbetalt 12345 kr", BULDER, "Bulder"), 1234500, true, "Inntekt",
     )
 
+    @Test fun realBulderReleased() {
+        check(parse("+40,00 kr", "AUTOMATEN har avsluttet reservasjon", BULDER, "Bulder"), 4000, true, "AUTOMATEN")
+        check(parse("Bank", "Reservasjonen er opphevet: 40 kr fra Hotellet"), 4000, true, "Hotellet")
+        check(parse("Bank", "Grand Hotel released the reservation of NOK 40"), 4000, true, "Grand Hotel")
+    }
+
     @Test fun realVippsReceived() =
         check(parse("Du har fått penger", "Kari vippset deg 124,56 kr \uD83D\uDCB0", VIPPS, "Vipps"), 12456, true, "Kari")
 

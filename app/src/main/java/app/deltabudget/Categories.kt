@@ -61,12 +61,12 @@ object Shops {
             egon, big bite, starbucks, espresso house, kaffebrenneriet, stockfleths, wayne s coffee, waynes coffee, baker hansen, godt brod,
             backstube, foodora, wolt, just eat, uber eats, bolt food, narvesen, 7 eleven, 7eleven, mix, deli de luca, los tacos,
             sabrura, alex sushi, jonas b, jonas b gundersen, olivia, tgi fridays, tgi friday, hard rock cafe, dolly dimples, sbarro, too good to go,
-            toogoodtogo, dinner bar, illegal burger, munchies, cafe opera, la baguette, upper crust, yo sushi, nordrest, sodexo, eurest, iss facility""",
+            toogoodtogo, dinner bar, illegal burger, munchies, cafe opera, la baguette, upper crust, yo sushi, nordrest, sodexo, eurest, iss facility, coca cola, ccep, ccep norway""",
         "alcohol" to "vinmonopolet, as vinmonopolet, polet, systembolaget, tax free, taxfree",
         "transport" to """ruter, vy, vy app, entur, atb, skyss, kolumbus, brakar, ostfold kollektivtrafikk, agder kollektivtrafikk, akt, farte, frram,
             innlandstrafikk, svipper, flytoget, go ahead, sj norge, circle k, circlek, esso, shell, yx, uno x, unox, uno x mobility, st1, best stasjon,
             tesla supercharger, mer norway, recharge, fortum charge, kople, elton mobil, ionity, bolt, bolt eu, uber, uber trip, oslo taxi, norgestaxi, taxi2,
-            voi, tier, ryde, easypark, apcoa, apcoa parking, aimo park, onepark, q park, time park, p service, fremtind service, autopass, fjellinjen, ferde,
+            flybussen, flybussekspressen, vaernesekspressen, vaernesekspress, vy buss, vybuss, nettbuss, unibuss, voi, tier, ryde, easypark, apcoa, apcoa parking, aimo park, onepark, q park, time park, p service, fremtind service, autopass, fjellinjen, ferde,
             flytpass, skyttelpass, vegfinans, getaround, hyre, bilkollektivet, move about, hertz, avis bilutleie, sixt, statens vegvesen, mekonomen, vianor,
             dekk1, dekkmann, euromaster, biltema, thansen, naf, fjord1, norled, torghatten, boreal, nor way bussekspress, flixbus, bastø fosen""",
         "shopping" to """clas ohlson, elkjop, elkjop phonehouse, power, komplett, komplett no, netonnet, kjell company, kjell co, eplehuset, apple store,
@@ -87,7 +87,7 @@ object Shops {
             youtube premium, youtubepremium, youtube music, tidal, apple com bill, itunes, itunes com, google one, google storage, icloud, prime video, amazon prime,
             skyshowtime, discovery plus, storytel, bookbeat, fabel, ebok plus, audible, podimo, untold, strim, rikstv, allente, canal digital, aftenposten, vg, vg pluss, dagbladet, dagbladet pluss, dagens naeringsliv, dn no, e24, schibsted, bergens tidende,
             adresseavisen, stavanger aftenblad, morgenbladet, klassekampen, nettavisen, amedia, new york times, nytimes, openai, chatgpt, claude ai, anthropic, github,
-            microsoft 365, microsoft, dropbox, adobe, notion, nordvpn, patreon, twitch, playstation plus, playstation network, nintendo, xbox game pass, linkedin""",
+            microsoft 365, microsoft, dropbox, adobe, notion, nordvpn, gigahost, domeneshop, proisp, one com, hetzner, digitalocean, cloudflare, patreon, twitch, playstation plus, playstation network, nintendo, xbox game pass, linkedin""",
         "health" to """apotek 1, apotek1, vitusapotek, vitus apotek, boots, boots apotek, ditt apotek, farmasiet, apotera, apotekhjem, vitusapotek no, sats, elixia, sats elixia, evo, evo fitness,
             evofitness, fresh fitness, actic, family sports club, treningseuforia, 3t, spenst, skycatch, crossfit, volvat, aleris, dr dropin, drdropin, kry, eyr, hjemmelegene,
             helsenorge, helfo, convene, oris dental, colosseum tannlege, specsavers, brilleland, interoptik, synsam, krogh optikk, extra optical, alliance optikk, c optikk,
@@ -111,9 +111,9 @@ object Shops {
         "transport" to "taxi, parkering, parking, bensin, bomring, ferge, ferje, buss, bilverksted, bilvask, bilpleie, lading, dekk",
         "shopping" to "bokhandel, elektronikk, leker, hobby, bruktbutikk, fretex",
         "clothes" to "klaer, sko, sport, sportsbutikk, skredder, mote",
-        "home" to "mobler, bygg, jernvare, hagesenter, blomster, interior, rorlegger, elektriker, forsikring, strom, bredband, borettslag, sameie, husleie, kommune",
+        "home" to "mobler, bygg, jernvare, hagesenter, blomster, interior, rorlegger, elektriker, forsikring, strom, bredband, borettslag, sameie, husleie, studentsamskipnaden, studentbolig, studentboliger, kommune",
         "health" to "apotek, apoteket, lege, legesenter, legekontor, legevakt, tannlege, tannlegene, tannhelse, frisor, barber, optiker, optikk, fysioterapi, fysioterapeut, kiropraktor, psykolog, sykehus, trening, treningssenter, gym, fitness, hudpleie, spa",
-        "fun" to "kino, konsert, teater, museum, bowling, billett, billetter, svommehall, klatresenter, klatring, minigolf, festival, alpinsenter",
+        "fun" to "kino, konsert, teater, museum, bowling, billett, billetter, svommehall, klatresenter, klatring, minigolf, festival, alpinsenter, samfundet, studentersamfundet",
         "travel" to "hotell, hotel, hostel, camping, airlines, airways, flyreiser, reisebyra, turisthytte",
         "gifts" to "gaver, gavebutikk, gullsmed, innsamling",
     )
@@ -127,18 +127,32 @@ object Shops {
         "museet" to "fun", "bokhandel" to "shopping", "mobler" to "home", "forsikring" to "home", "blomster" to "home",
     )
 
+    /** Other ways to write the same chain. It is known by the last of them, wherever its name is kept. */
+    private val sameAs = listOf(
+        "rema, rema1000, rema 1000", "extra, coop extra", "prix, coop prix", "obs, coop obs", "mc donalds, mcdonalds", "max burger, max burgers, max",
+        "dominos pizza, dominos", "peppes pizza, peppes", "7eleven, 7 eleven", "just eat, justeat", "toogoodtogo, too good to go", "polet, as vinmonopolet, vinmonopolet",
+        "circlek, circle k", "unox, uno x mobility, uno x", "elkjop phonehouse, elkjop", "hm, h och m, hennes mauritz, h m", "xxl sport, xxl", "sport1, sport 1",
+        "apotek1, apotek 1", "vitus apotek, vitusapotek", "boots apotek, boots", "sats elixia, sats", "evofitness, evo fitness, evo", "hello fresh, hellofresh",
+    ).flatMap { row -> row.split(", ").let { all -> all.map { it to all.last() } } }.toMap()
+
     private val vendor = Regex("^(?:vipps|i?zettle|sumup|klarna|paypal|nets|dintero|stripe|adyen|google|sq|sp|ls|worldline|surfboard|payex|swedbank pay)\\s*[*_:]+\\s*", RegexOption.IGNORE_CASE)
-    private val nameless = setOf("", "vipps", "bank", "payment", "betaling", "varekjop", "kortkjop", "visa", "mastercard", "google wallet", "bulder", "overforing", "received")
+    private val nameless = setOf("", "vipps", "bank", "payment", "betaling", "varekjop", "kortkjop", "visa", "mastercard", "google wallet", "bulder", "overforing", "received", "inntekt")
 
     private fun table(vararg rows: Pair<String, String>): Map<String, String> =
         rows.flatMap { (category, names) -> names.split(',').map { fold(it) to category } }.toMap()
+
+    /** [payee] without who took the payment for it: "Vipps*Kari Nordmann" is Kari Nordmann. */
+    fun shown(payee: String): String = payee.trim().replace(vendor, "").replace(vendor, "").trim().ifEmpty { payee }
 
     /** Lower case without accents or punctuation, since "ELKJOP", "Elkjøp" and "Elkjøp*" are the same shop. */
     fun fold(name: String): String = java.text.Normalizer.normalize(name.lowercase(), java.text.Normalizer.Form.NFD)
         .replace("ø", "o").replace("æ", "ae").replace(Regex("['’´`\\p{Mn}]"), "")
         .replace(Regex("[^\\p{L}\\p{Nd}]+"), " ").trim()
 
-    private fun words(payee: String) = fold(payee.trim().replace(vendor, "").ifBlank { payee }).split(' ')
+    /** Burger King calls its restaurants "BK 1234 Storgata". Other names with BK in them are mostly sports clubs. */
+    private val numbered = Regex("^bk (?=\\d{3,} )")
+
+    private fun words(payee: String) = fold(payee.trim().replace(vendor, "").ifBlank { payee }).replace(numbered, "burger king ").split(' ')
 
     private const val LONGEST = 4
 
@@ -151,6 +165,10 @@ object Shops {
         return null
     }
 
+    /** Also finds "Elkjoep" and "Vaaler", since not every system can write ø and å. */
+    private fun findSpelled(words: List<String>, table: Map<String, String>): String? =
+        find(words, table) ?: words.map { it.replace("oe", "o").replace("aa", "a") }.takeIf { it != words }?.let { find(it, table) }
+
     /** Words that can follow the name of a shop, but not of a person. */
     private val company = setOf(
         "as", "asa", "ab", "norge", "norway", "no", "com", "avd", "butikk", "nettbutikk", "app", "sentrum", "city", "storsenter", "senter", "storgata",
@@ -160,7 +178,7 @@ object Shops {
     private fun plain(words: List<String>) = words.filter { w -> w.none(Char::isDigit) }.ifEmpty { words }.joinToString(" ")
 
     /** What tells the shop from others: the chain if it is known, or else its name without shop numbers. */
-    fun key(payee: String): String = keys[payee] ?: words(payee).let { find(it, chains) ?: plain(it) }.also {
+    fun key(payee: String): String = keys[payee] ?: words(payee).let { w -> findSpelled(w, chains)?.let { sameAs[it] ?: it } ?: plain(w) }.also {
         if (keys.size >= KEYS_KEPT) keys.clear()
         keys[payee] = it
     }
@@ -175,9 +193,9 @@ object Shops {
     /** The category of a shop, going by what the user has said about it first. */
     fun category(payee: String, learned: Map<String, String> = emptyMap()): String? {
         val words = words(payee)
-        val chain = find(words, chains)
-        return chain?.let(learned::get) ?: learned[plain(words)] ?: chain?.let(chains::get)
-            ?: find(words, this.words)?.let(this.words::get)
+        val chain = findSpelled(words, chains)
+        return chain?.let { learned[sameAs[it] ?: it] ?: learned[it] } ?: learned[plain(words)] ?: chain?.let(chains::get)
+            ?: findSpelled(words, this.words)?.let(this.words::get)
             ?: words.firstNotNullOfOrNull { w -> endings.firstOrNull { w.endsWith(it.first) }?.second }
     }
 }

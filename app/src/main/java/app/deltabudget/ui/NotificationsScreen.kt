@@ -16,8 +16,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
@@ -35,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -50,6 +47,7 @@ import app.deltabudget.Preset
 import app.deltabudget.R
 import app.deltabudget.Rule
 import app.deltabudget.Settings
+import app.deltabudget.Shops
 import app.deltabudget.Spot
 import app.deltabudget.Status
 import app.deltabudget.Suggestion
@@ -65,6 +63,7 @@ import app.deltabudget.suggest
 import app.deltabudget.suggestedPhrase
 import app.deltabudget.tap
 import app.deltabudget.tapKeyword
+import app.deltabudget.viaVipps
 import app.deltabudget.with
 
 private enum class NotesTab(val label: String) { RECENT("Recent"), RULES("Rules") }
@@ -77,7 +76,7 @@ fun NotificationsScreen(settings: Settings, ledger: Ledger, now: Long, rulesFirs
     val repo = context.repo
     val notes by repo.notes.collectAsStateWithLifecycle()
     val byKey = remember(ledger) { ledger.txs.groupBy { it.key } }
-    fun recorded(note: Note) = byKey[note.key]?.find { note.repeats(it.key, it.time, it.text) }
+    fun recorded(note: Note) = byKey[note.key]?.let(note::recorded)
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf(-1) }
 
@@ -95,63 +94,51 @@ fun NotificationsScreen(settings: Settings, ledger: Ledger, now: Long, rulesFirs
             NotesTab.RECENT -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 item {
                     if (notes.isEmpty()) Heading("Nothing yet", "New ones from the apps you read appear here.")
-                    else Hint("Tap one to change how it is read", Modifier.padding(16.dp))
+                    else Hint("Tap one to change how it is read", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
                 }
-                items(notes.size, { "${notes[it].id}#$it" }) { NoteRow(notes[it], recorded(notes[it]), settings.noteRules, ledger, notes) { open = notes[it].id } }
+                notes.withIndex().groupBy { it.value.time.date() }.forEach { (day, list) ->
+                    item("day$day") { DayHeading(day.title()) }
+                    group {
+                        rows(list.size, { "${list[it].value.id}#${list[it].index}" }) {
+                            val note = list[it].value
+                            NoteRow(note, recorded(note), settings.noteRules, ledger, notes) { open = note.id }
+                        }
+                    }
+                }
             }
             NotesTab.RULES -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                item {
-                    Heading(
-                        "Your rules",
-                        "To read or ignore a kind of notification, tap one under Recent. The first rule for its app that fits is used. " +
-                            "Exclusions apply to payments from all apps.",
-                    )
-                }
-                items(settings.noteRules.size) {
-                    val rule = settings.noteRules[it]
-                    val app = appLabel(context, rule.source) ?: rule.source
-                    ListItem(
-                        overlineContent = { Text(app) },
-                        headlineContent = { Text(rule.title(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = { Text(rule.meaning()) },
-                        trailingContent = {
-                            IconButton({ removing = it }) {
-                                Icon(painterResource(R.drawable.ic_close), "Remove the rule ${rule.title()} for $app")
-                            }
-                        },
-                        modifier = Modifier.clickable {
+                group("Your rules", "To add one, tap a notification under Recent. The first that fits is used.") {
+                    rows(settings.noteRules.size, { "note$it" }) {
+                        val rule = settings.noteRules[it]
+                        val app = appLabel(context, rule.source) ?: rule.source
+                        GroupRow(
+                            rule.title(), "$app · ${rule.meaning()}", R.drawable.ic_notifications,
+                            end = { RemoveButton("the rule ${rule.title()} for $app") { removing = it } },
+                        ) {
                             if (notes.any(rule::fits)) editing = it
                             else Toast.makeText(context, "No recent notification fits this rule, so there is none to change it on", Toast.LENGTH_LONG).show()
-                        },
-                    )
-                }
-                items(settings.rules.size) {
-                    val rule = settings.rules[it]
-                    ListItem(
-                        overlineContent = { Text("All apps") },
-                        headlineContent = { Text(rule.title(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = { Text("Excluded: recorded, but not counted") },
-                        trailingContent = {
-                            IconButton({ removingExclusion = it }) {
-                                Icon(painterResource(R.drawable.ic_close), "Remove the exclusion ${rule.title()}")
-                            }
-                        },
-                        modifier = Modifier.clickable { editingExclusion = it },
-                    )
-                }
-                item {
-                    AddRow("Add an exclusion", "Such as rent, by name or exact amount") { excluding = true }
-                }
-                item { Heading("Presets", "Kinds the app already knows. Your own rules go first.") }
-                items(Preset.entries.size) {
-                    val preset = Preset.entries[it]
-                    val on = settings.isOn(preset)
-                    val text = when {
-                        on -> preset.meaning
-                        preset.source !in settings.sources -> "Off. Turning this on also starts reading the app."
-                        else -> "Off. These are not recorded."
+                        }
                     }
-                    SwitchItem(preset.title, text, on) { new -> repo.update { s -> s.with(preset, new) } }
+                    rows(settings.rules.size, { "exclusion$it" }) {
+                        val rule = settings.rules[it]
+                        GroupRow(
+                            rule.title(), "All apps · Excluded", R.drawable.ic_block,
+                            end = { RemoveButton("the exclusion ${rule.title()}") { removingExclusion = it } },
+                        ) { editingExclusion = it }
+                    }
+                    row("exclude") { AddRow("Add an exclusion", "Such as rent, by name or exact amount") { excluding = true } }
+                }
+                group("Presets", "Kinds the app already knows. Your own rules go first.") {
+                    rows(Preset.entries.size, { Preset.entries[it] }) {
+                        val preset = Preset.entries[it]
+                        val on = settings.isOn(preset)
+                        val text = when {
+                            on -> preset.meaning
+                            preset.source !in settings.sources -> "Off. Turning this on also starts reading the app."
+                            else -> "Off. These are not recorded."
+                        }
+                        GroupSwitch(preset.title, text, null, on) { new -> repo.update { s -> s.with(preset, new) } }
+                    }
                 }
             }
         }
@@ -185,7 +172,7 @@ private fun NoteRow(note: Note, tx: Tx?, rules: List<NoteRule>, ledger: Ledger, 
     val suggestion = remember(note, notes, tx == null) { if (tx == null) suggest(note, notes).takeIf { it.amount != null } else null }
     val ignored = tx == null && remember(note, rules) { rules.firstOrNull { it.fits(note) }?.ignore == true }
     ListItem(
-        overlineContent = { Text("${note.appName} · ${note.time.date().title()} ${note.time.clock()}") },
+        overlineContent = { Text("${note.appName} · ${note.time.clock()}") },
         headlineContent = { Text(note.title.ifBlank { note.body }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Column {
@@ -210,6 +197,7 @@ private fun NoteRow(note: Note, tx: Tx?, rules: List<NoteRule>, ledger: Ledger, 
                 )
             }
         },
+        colors = inGroup(),
         modifier = Modifier.clickable(onClick = onClick),
     )
 }
@@ -424,69 +412,70 @@ fun NoteSheet(note: Note, tx: Tx?, rule: NoteRule?, notes: List<Note>, onlyRule:
             }
             val effect = when {
                 !count -> "Recorded, but does not change the delta"
+                incoming && note.viaVipps && !LocalCategorizing.current.of.settings.countGifts -> "Only when it pays back a purchase. Gifts are left out."
                 incoming -> "Adds all of it to what you can spend right now"
                 else -> null
             }
-            SwitchRow("Count in the budget", effect, count) { count = it }
-        }
-        if (!onlyRule) SwitchRow(
-            if (rule != null) "Change the rule for similar ones too" else "Do this for similar ones",
-            when {
-                ignore -> "New ones like this will be ignored"
-                amountAt != null && nameAt != null -> "Reads the amount and name from each new one"
-                amountAt != null -> "Reads the amount from each new one. The name stays the same."
-                nameAt != null -> "Reads the name from each new one. The amount stays the same."
-                else -> "New ones get this same amount and name"
-            },
-            always,
-        ) { always = it }
-        if (always) {
-            val fits = remember(newRule, notes) { notes.filter(newRule::fits) }
-            val others = fits.filter { it != note }.take(PREVIEWS)
-            val open = showMore || wordProblem != null || textProblem != null
-            Column(
-                Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
-                    .clickable(onClickLabel = if (open) "Hide" else "Change", role = Role.Button) { showMore = !open }
-                    .padding(vertical = 8.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    Text("Which ones are similar", style = MaterialTheme.typography.bodyLarge)
-                    Text(if (open) "Hide" else "Change", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-                }
-                Hint(
-                    (if (ignore) "From ${note.appName}, with ${keywords.quoted().ifEmpty { "no keyword yet" }}" else if (phrase.isBlank()) "Everything from ${note.appName} with an amount" else "From ${note.appName}, with “${phrase.trim()}”") +
-                        if (others.isEmpty()) ". No other recent ones." else ". ${fits.size - 1} other recent ${if (fits.size == 2) "one" else "ones"}:",
-                )
-                others.forEach {
-                    Text(
-                        if (ignore) it.text.replace('\n', ' ') else preview(newRule, it),
-                        Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            Group {
+                GroupSwitch("Count in the budget", effect, null, count) { count = it }
             }
-            if (open) {
-                if (ignore) TextBox(
-                    keywordText, { ownKeywords = it }, "Keywords", isError = textProblem != null, singleLine = false,
-                    hint = textProblem ?: "Separate with commas. One is enough, anywhere in the text, also inside a longer word.",
-                ) else TextBox(
-                    phrase, { ownPhrase = it }, "Text they have in common", isError = textProblem != null,
-                    hint = textProblem ?: "Leave empty for everything with an amount",
-                )
-                if (!ignore) SwitchRow("A word tells if I paid or received", "For messages that come in both kinds", byWord) {
-                    byWord = it
-                    showMore = true
-                    pick = if (it) Pick.WORD else Pick.AMOUNT
-                }
-                if (wordsUsed) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextBox(paidWord, { paidWord = it }, "Word when I paid", isError = wordProblem != null)
-                    TextBox(
-                        receivedWord, { receivedWord = it }, "Word when I received", isError = wordProblem != null,
-                        hint = wordProblem ?: when {
-                            tellingWords.size < 2 -> "Ones without the word count as the opposite"
-                            phrase.isBlank() -> "Ones with neither or both are read as if there was no rule"
-                            else -> "Ones with neither or both will need a look"
-                        },
+        }
+        if (!onlyRule || always) Group {
+            if (!onlyRule) GroupSwitch(
+                if (rule != null) "Change the rule for similar ones too" else "Do this for similar ones",
+                when {
+                    ignore -> "New ones like this will be ignored"
+                    amountAt != null && nameAt != null -> "Reads the amount and name from each new one"
+                    amountAt != null -> "Reads the amount from each new one. The name stays the same."
+                    nameAt != null -> "Reads the name from each new one. The amount stays the same."
+                    else -> "New ones get this same amount and name"
+                },
+                null, always,
+            ) { always = it }
+            if (always) {
+                val fits = remember(newRule, notes) { notes.filter(newRule::fits) }
+                val others = fits.filter { it != note }.take(PREVIEWS)
+                val open = showMore || wordProblem != null || textProblem != null
+                GroupBox({ showMore = !open }) { Column {
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                        Text("Which ones are similar", style = MaterialTheme.typography.bodyLarge)
+                        Text(if (open) "Hide" else "Change", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                    }
+                    Hint(
+                        (if (ignore) "From ${note.appName}, with ${keywords.quoted().ifEmpty { "no keyword yet" }}" else if (phrase.isBlank()) "Everything from ${note.appName} with an amount" else "From ${note.appName}, with “${phrase.trim()}”") +
+                            if (others.isEmpty()) ". No other recent ones." else ". ${fits.size - 1} other recent ${if (fits.size == 2) "one" else "ones"}:",
                     )
+                    others.forEach {
+                        Text(
+                            if (ignore) it.text.replace('\n', ' ') else preview(newRule, it),
+                            Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } }
+                if (open) {
+                    GroupBox { if (ignore) TextBox(
+                        keywordText, { ownKeywords = it }, "Keywords", isError = textProblem != null, singleLine = false,
+                        hint = textProblem ?: "Separate with commas. One is enough, anywhere in the text, also inside a longer word.",
+                    ) else TextBox(
+                        phrase, { ownPhrase = it }, "Text they have in common", isError = textProblem != null,
+                        hint = textProblem ?: "Leave empty for everything with an amount",
+                    ) }
+                    if (!ignore) GroupSwitch("A word tells if I paid or received", "For messages that come in both kinds", null, byWord) {
+                        byWord = it
+                        showMore = true
+                        pick = if (it) Pick.WORD else Pick.AMOUNT
+                    }
+                    if (wordsUsed) GroupBox {
+                        TextBox(paidWord, { paidWord = it }, "Word when I paid", isError = wordProblem != null)
+                        TextBox(
+                            receivedWord, { receivedWord = it }, "Word when I received", isError = wordProblem != null,
+                            hint = wordProblem ?: when {
+                                tellingWords.size < 2 -> "Ones without the word count as the opposite"
+                                phrase.isBlank() -> "Ones with neither or both are read as if there was no rule"
+                                else -> "Ones with neither or both will need a look"
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -518,7 +507,7 @@ private fun preview(rule: NoteRule, note: Note): String = rule.read(note)!!.let 
         false -> "paid"
         null -> "needs a look"
     }
-    "${money(it.amount, ore = true)} · $direction · ${it.payee}"
+    "${money(it.amount, ore = true)} · $direction · ${Shops.shown(it.payee)}"
 }
 
 /** The notification with each word to tap, and the values marked. */

@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
@@ -33,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedCard
@@ -46,10 +49,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -86,7 +92,7 @@ fun Heading(title: String, text: String = "") = Column(Modifier.padding(start = 
 
 /** Above the payments of a day, with what they come to. */
 @Composable
-fun DayHeading(day: String, total: String) = Row(
+fun DayHeading(day: String, total: String = "") = Row(
     Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp), Arrangement.spacedBy(16.dp),
 ) {
     val style = MaterialTheme.typography.titleSmall
@@ -160,36 +166,19 @@ fun Emoji(emoji: String, modifier: Modifier = Modifier) = Text(emoji, modifier.c
 /** In front of what is or can be a payment. */
 @Composable
 fun EmojiCircle(emoji: String, modifier: Modifier = Modifier) = Box(
-    Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh).then(modifier), Alignment.Center,
+    Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest).then(modifier), Alignment.Center,
 ) { Emoji(emoji) }
-
-/** Last in a list of what the user has made. */
-@Composable
-fun AddRow(title: String, text: String? = null, onClick: () -> Unit) = ListItem(
-    headlineContent = { Text(title) },
-    supportingContent = text?.let { { Text(it) } },
-    leadingContent = { Icon(painterResource(R.drawable.ic_add), null) },
-    modifier = Modifier.clickable(onClick = onClick),
-)
-
-/** Something that is on or off, in a list. */
-@Composable
-fun SwitchItem(title: String, text: String, checked: Boolean, onChange: (Boolean) -> Unit) = ListItem(
-    headlineContent = { Text(title) },
-    supportingContent = { Text(text) },
-    trailingContent = { Switch(checked, null) },
-    modifier = Modifier.toggleable(checked, role = Role.Switch, onValueChange = onChange),
-)
 
 /** The rows of sheets and pop-ups, which have their own margins. */
 @Composable
 private fun InnerRow(
-    title: String, text: String?, modifier: Modifier, maxLines: Int = Int.MAX_VALUE, end: (@Composable () -> Unit)? = null, start: (@Composable () -> Unit)? = null,
+    title: String, text: String?, modifier: Modifier, maxLines: Int = Int.MAX_VALUE, end: (@Composable () -> Unit)? = null, textColor: Color? = null,
+    start: (@Composable () -> Unit)? = null,
 ) = Row(modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 8.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
     start?.invoke()
     Column(Modifier.weight(1f)) {
         Text(title, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyLarge, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
-        if (text != null) Hint(text)
+        if (text != null) Text(text, color = textColor ?: MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
     end?.invoke()
 }
@@ -211,6 +200,96 @@ fun RadioRow(title: String, text: String?, selected: Boolean, onSelect: () -> Un
 @Composable
 fun ChooseRow(title: String, text: String? = null, emoji: String? = null, onClick: () -> Unit) =
     InnerRow(title, text, Modifier.clickable(onClick = onClick), 1, start = emoji?.let { { Emoji(it) } })
+
+// Groups, which pages and sheets are made of
+
+/** What belongs together: rows with a small gap, and round corners around them all. */
+@Composable
+fun Group(title: String? = null, content: @Composable ColumnScope.() -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (title != null) Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+    Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large), Arrangement.spacedBy(2.dp), content = content)
+}
+
+/** What a [group] holds, from the top. */
+class GroupRows internal constructor() {
+    internal class Part(val count: Int, val key: (Int) -> Any, val content: @Composable (Int) -> Unit)
+
+    internal val parts = mutableListOf<Part>()
+
+    fun row(key: Any, content: @Composable () -> Unit) = rows(1, { key }) { content() }
+
+    fun rows(count: Int, key: (Int) -> Any, content: @Composable (Int) -> Unit) {
+        if (count > 0) parts += Part(count, key, content)
+    }
+}
+
+/** As [Group], in a list that can be long. Shows nothing at all when it has no rows. */
+fun LazyListScope.group(title: String = "", text: String = "", build: GroupRows.() -> Unit) {
+    val parts = GroupRows().apply(build).parts
+    if (parts.isEmpty()) return
+    if (title.isNotEmpty()) item("heading $title") { Heading(title, text) }
+    parts.forEachIndexed { p, part ->
+        items(part.count, part.key) {
+            val isFirst = p == 0 && it == 0
+            val isLast = p == parts.lastIndex && it == part.count - 1
+            val top = if (isFirst) MaterialTheme.shapes.large.topStart else ZeroCornerSize
+            val bottom = if (isLast) MaterialTheme.shapes.large.topStart else ZeroCornerSize
+            Box(
+                Modifier.padding(start = 16.dp, end = 16.dp, top = if (isFirst) 8.dp else 0.dp, bottom = if (isLast) 8.dp else 2.dp)
+                    .fillMaxWidth().clip(MaterialTheme.shapes.large.copy(top, top, bottom, bottom)).grouped(),
+            ) { part.content(it) }
+        }
+    }
+}
+
+/** A sheet is darker than a page, and so are the groups on it. */
+private val LocalInSheet = compositionLocalOf { false }
+
+@Composable
+private fun Modifier.grouped() = background(if (LocalInSheet.current) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainer)
+
+/** For a ListItem in a [group], which has the colour already. */
+@Composable
+fun inGroup() = ListItemDefaults.colors(containerColor = Color.Transparent)
+
+private val groupSpace = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+
+/** Icons and emoji take the same room, so that the texts of a group are in line. */
+@Composable
+private fun Lead(icon: Int?, emoji: String?) = Box(Modifier.widthIn(min = with(LocalDensity.current) { 32.sp.toDp() }), Alignment.Center) {
+    if (emoji != null) Emoji(emoji) else if (icon != null) Icon(painterResource(icon), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Something to do, or to know if there is no [onClick]. [end] is for a value, or for the one other thing that can be done with it. */
+@Composable
+fun GroupRow(
+    title: String, text: String? = null, icon: Int? = null, emoji: String? = null, end: (@Composable () -> Unit)? = null, textColor: Color? = null,
+    onClick: (() -> Unit)? = null,
+) = InnerRow(
+    title, text, Modifier.grouped().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).then(groupSpace),
+    2, end, textColor,
+) { Lead(icon, emoji) }
+
+/** Something that is on or off. All in a group have an icon, or none. */
+@Composable
+fun GroupSwitch(title: String, text: String?, icon: Int?, checked: Boolean, onChange: (Boolean) -> Unit) = InnerRow(
+    title, text, Modifier.grouped().toggleable(checked, role = Role.Switch, onValueChange = onChange).then(groupSpace),
+    end = { Switch(checked, null) }, start = icon?.let { { Lead(it, null) } },
+)
+
+/** Last in a group of what the user has made. */
+@Composable
+fun AddRow(title: String, text: String? = null, onClick: () -> Unit) = GroupRow(title, text, R.drawable.ic_add, onClick = onClick)
+
+/** The other thing that can be done with a row. */
+@Composable
+fun RemoveButton(what: String, onClick: () -> Unit) = IconButton(onClick) { Icon(painterResource(R.drawable.ic_close), "Remove $what") }
+
+/** For what is not a row, such as [Segments]. */
+@Composable
+fun GroupBox(onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) = Column(
+    Modifier.fillMaxWidth().grouped().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(16.dp), Arrangement.spacedBy(8.dp), content = content,
+)
 
 // Fields and choices
 
@@ -341,7 +420,7 @@ fun ConfirmRemove(title: String, text: String, onRemove: () -> Unit, onClose: ()
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Sheet(onClose: () -> Unit, bottom: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) =
-    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) { CompositionLocalProvider(LocalInSheet provides true) {
         Column(if (bottom != null) Modifier.imePadding() else Modifier) {
             Column(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
@@ -353,7 +432,7 @@ fun Sheet(onClose: () -> Unit, bottom: (@Composable () -> Unit)? = null, content
                 Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), Arrangement.spacedBy(8.dp, Alignment.End)) { bottom() }
             }
         }
-    }
+    } }
 
 /** What a sheet is about: its name, what it costs, and when. */
 @Composable

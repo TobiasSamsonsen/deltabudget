@@ -1,10 +1,8 @@
 package app.deltabudget.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,13 +14,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
@@ -187,17 +186,14 @@ private fun Tile(category: Category, selected: Boolean, enabled: Boolean, modifi
     }
 }
 
-/** The likely categories for a shop, one tap each. */
-@OptIn(ExperimentalLayoutApi::class)
+/** The likely categories for a shop, one tap each. They stay on one line, and the rest can be reached by dragging it. */
 @Composable
-fun QuickChoices(shop: Unsorted, categorizing: Categorizing, end: @Composable () -> Unit = {}) {
+fun QuickChoices(shop: Unsorted, categorizing: Categorizing) {
     val repo = LocalContext.current.repo
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-        categorizing.of.likely.take(3).forEach { c ->
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+        categorizing.of.likely.take(6).forEach { c ->
             SuggestionChip({ repo.changes.tryEmit(repo.categorise(shop.txs[0], c.id, shop.isShop)) }, { Text("${c.emoji} ${c.name}") })
         }
-        SuggestionChip({ categorizing.open(shop.txs[0]) }, { Text("More") })
-        end()
     }
 }
 
@@ -206,7 +202,12 @@ fun Unsorted.summary() = "${money(total)} · " + if (txs.size == 1) txs[0].time.
 /** One question at a time about a shop the app does not know. */
 @Composable
 fun AskCard(shop: Unsorted, onLater: () -> Unit) = QuestionCard("What is ${shop.name}?", shop.summary()) {
-    QuickChoices(shop, LocalCategorizing.current) { TextButton(onLater) { Text("Not now") } }
+    val categorizing = LocalCategorizing.current
+    QuickChoices(shop, categorizing)
+    Buttons {
+        OutlinedButton({ categorizing.open(shop.txs[0]) }) { Text("Something else") }
+        TextButton(onLater) { Text("Not now") }
+    }
 }
 
 /** All shops without a category, the most expensive first. */
@@ -222,12 +223,19 @@ fun SortScreen(modifier: Modifier) {
                 Heading("One tap each", "It applies to all payments to the shop, also new ones.")
             }
         }
-        items(shops.size, { shops[it].txs[0].id }) {
-            val shop = shops[it]
-            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
-                Text(shop.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Hint(shop.summary())
-                QuickChoices(shop, categorizing)
+        group {
+            rows(shops.size, { shops[it].txs[0].id }) {
+                val shop = shops[it]
+                GroupBox {
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(shop.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Hint(shop.summary())
+                        }
+                        TextButton({ categorizing.open(shop.txs[0]) }) { Text("More") }
+                    }
+                    QuickChoices(shop, categorizing)
+                }
             }
         }
     }
@@ -241,29 +249,21 @@ fun CategoriesScreen(settings: Settings, month: YearMonth, modifier: Modifier) {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var forgetting by remember { mutableStateOf<ShopRule?>(null) }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        items(settings.categories.size, { "c${settings.categories[it].id}" }) {
-            val c = settings.categories[it]
-            ListItem(
-                headlineContent = { Text(c.name) },
-                leadingContent = { Emoji(c.emoji) },
-                supportingContent = c.limitFor(month)?.let { limit -> { Text("At most ${money(limit)} a month") } },
-                modifier = Modifier.clickable { editing = c.id },
-            )
-        }
-        item("add") {
-            AddRow("Add a category") { editing = "" }
+        group {
+            rows(settings.categories.size, { "c${settings.categories[it].id}" }) {
+                val c = settings.categories[it]
+                GroupRow(c.name, c.limitFor(month)?.let { limit -> "At most ${money(limit)} a month" }, emoji = c.emoji) { editing = c.id }
+            }
+            row("add") { AddRow("Add a category") { editing = "" } }
         }
         val rules = settings.shopRules.sortedBy { it.shop }
-        item("shops") {
-            Heading("Shops you have placed", if (rules.isEmpty()) "Change the category of a payment, and its shop is remembered here." else "Other shops are recognised by name.")
-        }
-        items(rules.size, { "s${rules[it].shop}" }) {
-            val rule = rules[it]
-            ListItem(
-                headlineContent = { Text(rule.title()) },
-                supportingContent = { Text(categorizer.name(categorizer.current(rule.category))) },
-                trailingContent = { IconButton({ forgetting = rule }) { Icon(painterResource(R.drawable.ic_close), "Remove ${rule.title()}") } },
-            )
+        if (rules.isEmpty()) item("shops") { Heading("Shops you have placed", "Change the category of a payment, and its shop is remembered here.") }
+        group("Shops you have placed", "Other shops are recognised by name.") {
+            rows(rules.size, { "s${rules[it].shop}" }) {
+                val rule = rules[it]
+                val category = categorizer.current(rule.category)
+                GroupRow(rule.title(), categorizer.name(category), emoji = categorizer[category]?.emoji ?: UNKNOWN, end = { RemoveButton(rule.title()) { forgetting = rule } })
+            }
         }
     }
     editing?.let { id -> CategoryDialog(settings.categories.find { it.id == id }, settings, month) { editing = null } }

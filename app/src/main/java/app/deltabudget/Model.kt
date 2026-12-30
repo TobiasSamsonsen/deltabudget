@@ -49,7 +49,9 @@ data class Tx(
     val duplicateOf: Long? = null,
     /** On money received: the purchase it pays back. */
     val linkedTo: Long? = null,
-    /** On money received: it could be for several purchases, and the user has not chosen yet. */
+    /** On money received: the other purchases it also pays back, after [linkedTo]. */
+    val alsoFor: List<Long> = emptyList(),
+    /** On money received: it is not clear what it is for, or if it is a gift, and the user has not said yet. */
     val askLink: Boolean = false,
     /** On a purchase: how many people share it, the user included. */
     val shares: Int = 1,
@@ -58,6 +60,14 @@ data class Tx(
     /** On a purchase: what of it belongs in other categories. */
     val parts: List<Part> = emptyList(),
 )
+
+/** What to call it wherever it is shown. */
+val Tx.name: String get() = Shops.shown(payee)
+
+/** On money received: every purchase it pays back. */
+val Tx.purchases: List<Long> get() = listOfNotNull(linkedTo) + alsoFor
+
+fun Tx.payingBack(purchases: List<Long>) = copy(linkedTo = purchases.firstOrNull(), alsoFor = purchases.drop(1))
 
 /**
  * Excludes payments whose text contains [text], and, if [amount] is set, that are exactly that large. Unlike a
@@ -176,7 +186,8 @@ data class Settings(
     /** First day that counts, as an epoch day. The month the app was installed in is prorated from it. */
     val startDay: Long = 0,
     val sources: Set<String> = DEFAULT_SOURCES,
-    val countVipps: Boolean = true,
+    /** Whether money from people counts also when it does not pay back a purchase. What does always counts. */
+    val countGifts: Boolean = false,
     val countOtherIncome: Boolean = false,
     val rules: List<Rule> = emptyList(),
     /** The first that matches applies. */
@@ -192,6 +203,8 @@ data class Settings(
     val carryResets: Set<String> = emptySet(),
     /** Gaps in the balance the user has said were not spending; see [missedPayments]. */
     val dismissedGaps: Set<Long> = emptySet(),
+    /** Purchases the user has said were not paid with savings; see [paidFromSavings]. */
+    val notFromSavings: Set<Long> = emptySet(),
     val categories: List<Category> = DEFAULT_CATEGORIES,
     val shopRules: List<ShopRule> = emptyList(),
     /** Removed categories and where what was in them went; empty for uncategorised. */

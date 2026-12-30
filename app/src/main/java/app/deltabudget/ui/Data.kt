@@ -6,8 +6,6 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
-import androidx.compose.foundation.clickable
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -15,9 +13,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import app.deltabudget.Backup
+import app.deltabudget.R
 import app.deltabudget.Status
 import app.deltabudget.csv
 import app.deltabudget.repo
@@ -44,7 +42,7 @@ fun rememberBackUp(): () -> Unit {
     return { launcher.launch("delta-budget-${LocalDate.now()}.json") }
 }
 
-/** Backup, restore and export, each to a file the user picks. */
+/** Backup, restore and export, each to a file the user picks. To be put in a [Group]. */
 @Composable
 fun DataRows(lastBackup: Long) {
     val context = LocalContext.current
@@ -66,9 +64,9 @@ fun DataRows(lastBackup: Long) {
     }
 
     val last = if (lastBackup == 0L) "Never done." else "Last done ${lastBackup.date().inSentence()}."
-    Row("Back up", "$last Saves everything to a file. It holds all your payments, so keep it somewhere private.", backUp)
-    Row("Restore", "Replace everything with a backup") { open.launch(arrayOf("*/*")) }
-    Row("Export to a spreadsheet", "All payments as a CSV file") { export.launch("delta-budget-${LocalDate.now()}.csv") }
+    GroupRow("Back up", "$last The file holds all your payments, so keep it somewhere private.", R.drawable.ic_save, onClick = backUp)
+    GroupRow("Restore", "Replace everything with a backup", R.drawable.ic_restore) { open.launch(arrayOf("*/*")) }
+    GroupRow("Export to a spreadsheet", "All payments as a CSV file", R.drawable.ic_table) { export.launch("delta-budget-${LocalDate.now()}.csv") }
 
     restoring?.let { backup ->
         val count = backup.payments.count { it.status != Status.IGNORED }
@@ -81,10 +79,6 @@ fun DataRows(lastBackup: Long) {
         }
     }
 }
-
-@Composable
-private fun Row(title: String, text: String, onClick: () -> Unit) =
-    ListItem({ Text(title) }, Modifier.clickable(onClick = onClick), supportingContent = { Text(text) })
 
 private fun toast(context: Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
 

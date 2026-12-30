@@ -32,7 +32,7 @@ class SpendingTest {
 
     private fun down(settings: Settings, txs: List<Tx>, month: YearMonth = nov): Breakdown {
         val ledger = Ledger(txs)
-        val b = breakdown(ledger, Categorizer(settings, ledger), settings.window(month))
+        val b = breakdown(ledger, Categorizer(settings, ledger), settings.window(month), ledger::time)
         // Whatever the payments, the breakdown is of what the budget says was spent.
         assertEquals(snapshot(settings, ledger, at(11, 20), month).spent, b.total)
         return b

@@ -37,12 +37,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -50,23 +50,25 @@ import app.deltabudget.Categorizer
 import app.deltabudget.Due
 import app.deltabudget.Ledger
 import app.deltabudget.Period
+import app.deltabudget.R
 import app.deltabudget.Recurring
 import app.deltabudget.Rule
 import app.deltabudget.Settings
 import app.deltabudget.Shops
 import app.deltabudget.Span
-import app.deltabudget.bills
-import app.deltabudget.isPlanned
 import app.deltabudget.Tx
+import app.deltabudget.bills
 import app.deltabudget.canInclude
 import app.deltabudget.changedTo
 import app.deltabudget.choices
-import app.deltabudget.outgrown
 import app.deltabudget.due
+import app.deltabudget.isPlanned
 import app.deltabudget.keptOutBy
 import app.deltabudget.leftAfter
 import app.deltabudget.mentions
 import app.deltabudget.money
+import app.deltabudget.name
+import app.deltabudget.outgrown
 import app.deltabudget.paid
 import app.deltabudget.parseMoney
 import app.deltabudget.recognisable
@@ -133,11 +135,12 @@ fun RecurringScreen(settings: Settings, ledger: Ledger, now: Long, onSetup: (Ste
         if (counted.isNotEmpty()) item("sum") { Summary(settings, ledger, counted, now) }
         items(asked.size, { "a${asked[it].first.id}" }) { RecognizeCard(asked[it].first, asked[it].second) }
         dues("Paid yet?", "There has been no notification. Tap to say what happened.", late, categorizer, today) { open = it.of.id }
-        if (all.isNotEmpty()) item("add") {
-            AddRow("Add a recurring payment") { onSetup(Step.OTHERS) }
+        if (all.isNotEmpty()) {
+            group { row("add") { AddRow("Add a recurring payment") { onSetup(Step.OTHERS) } } }
+            group("Do these repeat?", "They have come regularly so far.") {
+                rows(suggested.size, { "s${suggested[it].shop}" }) { SuggestionRow(suggested[it], today) }
+            }
         }
-        if (all.isNotEmpty() && suggested.isNotEmpty()) item("ask") { Heading("Do these repeat?", "They have come regularly so far.") }
-        if (all.isNotEmpty()) items(suggested.size, { "s${suggested[it].shop}" }) { SuggestionRow(suggested[it], today) }
         fun section(title: String, text: String, list: List<Due>) = dues(title, text, list, categorizer, today) { open = it.of.id }
         section("Still to come this month", "", soon)
         section("Later", "", later)
@@ -147,11 +150,8 @@ fun RecurringScreen(settings: Settings, ledger: Ledger, now: Long, onSetup: (Ste
     all.find { it.of.id == open }?.let { RecurringSheet(it, today) { open = null } }
 }
 
-private fun LazyListScope.dues(title: String, text: String, list: List<Due>, categorizer: Categorizer, today: LocalDate, onClick: (Due) -> Unit) {
-    if (list.isEmpty()) return
-    item(title) { Heading(title, text) }
-    items(list.size, { "r${list[it].of.id}" }) { DueRow(list[it], categorizer, today) { onClick(list[it]) } }
-}
+private fun LazyListScope.dues(title: String, text: String, list: List<Due>, categorizer: Categorizer, today: LocalDate, onClick: (Due) -> Unit) =
+    group(title, text) { rows(list.size, { "r${list[it].of.id}" }) { DueRow(list[it], categorizer, today) { onClick(list[it]) } } }
 
 /** What is set aside this month, how much of it has been used, and what that leaves. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -198,6 +198,7 @@ private fun SuggestionRow(r: Recurring, today: LocalDate) {
                 FilledTonalButton({ repo.update { it.withRecurring(r, today) } }) { Text("Yes") }
             }
         },
+        colors = inGroup(),
     )
 }
 
@@ -224,6 +225,7 @@ private fun DueRow(due: Due, categorizer: Categorizer, today: LocalDate, onClick
             color = if (due.isLost || !due.counts) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
         )
     },
+    colors = inGroup(),
     modifier = Modifier.clickable(onClick = onClick),
 )
 
@@ -231,20 +233,19 @@ private fun Due.changed() = "${money(abs(change), ore = true)} ${if (change > 0)
 
 /** Leads to [RecurringScreen], and says the most important of what is there. */
 @Composable
-fun RecurringCard(settings: Settings, ledger: Ledger, now: Long, onClick: () -> Unit) {
+fun RecurringRow(settings: Settings, ledger: Ledger, now: Long, onClick: () -> Unit) {
     val categorizer = LocalCategorizing.current.of
     val today = now.date()
     val all = remember(categorizer, today) { due(settings, ledger, categorizer, today) }
     val suggested = remember(categorizer, today) { suggestRecurring(settings, ledger, categorizer, today).size }
-    InfoCard(onClick) {
-        Text("Recurring payments", style = MaterialTheme.typography.titleMedium)
-        Hint(
-            listOfNotNull(
-                if (all.isEmpty()) null else "${money(all.stillToCome(settings, settings.monthOf(today)))} still to come this month",
-                if (suggested > 0) "$suggested to confirm" else null,
-            ).joinToString(" · ").ifEmpty { "Rent, bills and subscriptions" },
-        )
-    }
+    GroupRow(
+        "Recurring payments",
+        listOfNotNull(
+            if (all.isEmpty()) null else "${money(all.stillToCome(settings, settings.monthOf(today)))} still to come this month",
+            if (suggested > 0) "$suggested to confirm" else null,
+        ).joinToString(" · ").ifEmpty { "Rent, bills and subscriptions" },
+        R.drawable.ic_repeat, onClick = onClick,
+    )
 }
 
 /** One recurring payment: what it comes to, the payments so far, and ways to put right what is wrong. */
@@ -325,15 +326,17 @@ fun RecurringDetails(due: Due, today: LocalDate, saved: Long?, actions: Recurrin
         OutlinedButton(actions.onAdjust) { Text("${if (more > 0) "Raise" else "Lower"} the budget by ${money(abs(more))}") }
     }
     if (due.change != 0L) Text("The last one was ${due.changed()}.", color = deltaColor(-due.change))
-    if (due.of.guessed) Hint("The app recognised the payment to ${due.payments.firstOrNull { !it.isPlanned }?.payee} by itself. Tap it below if it was something else.")
+    if (due.of.guessed) Hint("The app recognised the payment to ${due.payments.firstOrNull { !it.isPlanned }?.name} by itself. Tap it below if it was something else.")
+    var correcting by rememberSaveable { mutableStateOf(false) }
     // What there is a question about comes first.
-    if (due.isLate) Problems(due, today, actions)
+    if (due.isLate) Problems(due, today, true, actions)
     if (due.payments.isNotEmpty()) Payments(due, today, actions.onNotThis)
-    if (!due.isLate) Problems(due, today, actions)
-    Buttons {
-        OutlinedButton(actions.onEdit) { Text("Edit") }
-        TextButton(actions.onRemove) { Text("Remove") }
+    if (!due.isLate) Problems(due, today, correcting, actions)
+    Group {
+        GroupRow("Edit the recurring payment", "Name, price and how often", R.drawable.ic_edit, onClick = actions.onEdit)
+        if (!due.isLate && !correcting) GroupRow("Something wrong?", "Say that it is paid already, or skip one", R.drawable.ic_help) { correcting = true }
     }
+    Group { GroupRow("Remove", icon = R.drawable.ic_remove, onClick = actions.onRemove) }
 }
 
 /** What to call that [tx] is something else. It can have the same name. */
@@ -354,12 +357,15 @@ private fun Payments(due: Due, today: LocalDate, onNotThis: (Tx) -> Unit) = Colu
                 .clickable(onClickLabel = if (isOpen) "Close" else "Change") { open = if (isOpen) null else tx.id },
         ) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = if (isOpen) 12.dp else 0.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Text(tx.time.toDate().short(today), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val day = tx.time.toDate()
+                // Paid so early or late that it is not clear which one it is.
+                val of = due.days[tx.id]?.takeIf { abs(it.toEpochDay() - day.toEpochDay()) > 7 }
+                Text(day.short(today) + if (of == null) "" else ", for ${of.short(today)}", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(money(tx.amount, ore = true))
             }
             if (isOpen) Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Hint(
-                    if (tx.isPlanned) "${tx.sourceName}, without a notification" else "${tx.payee} · ${tx.sourceName}",
+                    if (tx.isPlanned) "${tx.sourceName}, without a notification" else "${tx.name} · ${tx.sourceName}",
         )
                 OutlinedButton({ onNotThis(tx) }) { Text(if (tx.isPlanned) "It was not paid" else due.of.isNot(tx)) }
             }
@@ -371,8 +377,7 @@ private fun Payments(due: Due, today: LocalDate, onNotThis: (Tx) -> Unit) = Colu
 
 /** Asked right away when it has not come. Otherwise it is there for those who look for it. */
 @Composable
-private fun Problems(due: Due, today: LocalDate, actions: RecurringActions) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    var open by rememberSaveable { mutableStateOf(false) }
+private fun Problems(due: Due, today: LocalDate, open: Boolean, actions: RecurringActions) {
     // The user can regret one that was skipped until some time after it.
     due.skipped.filter { it >= today.minusDays(SKIPS_SHOWN) }.sorted().forEach { day ->
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -380,17 +385,14 @@ private fun Problems(due: Due, today: LocalDate, actions: RecurringActions) = Co
             TextButton({ actions.onUnskip(day) }) { Text("Undo") }
         }
     }
-    if (due.isLate) Text("Has it been paid?", style = MaterialTheme.typography.titleMedium)
-    else if (open) Text("Something wrong?", style = MaterialTheme.typography.titleMedium)
-    else OutlinedButton({ open = true }) { Text("Something wrong?") }
-    if (due.isLate || open) {
+    if (open) Group(if (due.isLate) "Has it been paid?" else "Something wrong?") {
         val day = due.next.short(today)
-        ChoiceCard(
+        GroupRow(
             if (due.isLate) "Yes, but there was no notification" else "It is paid already",
-            "${money(due.amount, ore = true)} is added ${if (due.next < today) "on $day" else "today"}", onClick = actions.onPaid,
+            "${money(due.amount, ore = true)} is added ${if (due.next < today) "on $day" else "today"}", R.drawable.ic_add, onClick = actions.onPaid,
         )
-        ChoiceCard(if (due.isLate) "Yes, let me find it" else "Find a payment that was this", "It can have another name or price", onClick = actions.onChoose)
-        ChoiceCard(if (due.isLate) "No, skip it this time" else "Skip the next one", "$day. ${if (due.isLost) "The next one is waited for." else "What is set aside for it is given back."}", onClick = actions.onSkip)
+        GroupRow(if (due.isLate) "Yes, let me find it" else "Find a payment that was this", "It can have another name or price", R.drawable.ic_search, onClick = actions.onChoose)
+        GroupRow(if (due.isLate) "No, skip it this time" else "Skip the next one", "$day. ${if (due.isLost) "The next one is waited for." else "What is set aside for it is given back."}", R.drawable.ic_close, onClick = actions.onSkip)
     }
 }
 
@@ -406,7 +408,7 @@ private fun ChoosePayment(due: Due, ledger: Ledger, onChoose: (Tx) -> Unit, onCl
     ) {
         items(shown.size, { shown[it].id }) {
             val tx = shown[it]
-            ChooseRow(tx.payee, "${money(tx.amount, ore = true)} · ${tx.time.date().title()}") { onChoose(tx) }
+            ChooseRow(tx.name, "${money(tx.amount, ore = true)} · ${tx.time.date().title()}") { onChoose(tx) }
         }
     }
 }
