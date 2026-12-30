@@ -32,6 +32,9 @@ behind your budget you are, in a permanent notification and a widget.
 - Everything about it can be put right: say that a payment is or is not the one, mark it as paid, skip it once, or
   change the price. What you say goes before what the app thinks, and most of it can be undone.
 - One that is paid early or late counts for the time it is meant for, such as an invoice for December paid in November.
+- Can I afford it? Type a price to see what is left after it, and when you would be back on budget: as you usually spend, with half of
+  the extras, with only essentials, or without spending anything. You choose which categories are essential, and see what the others
+  come to.
 - Any period works, such as every two weeks or every year. For long ones a little is set aside each month.
 - The budget sets recurring payments aside from the start of the month, so that rent or a bill does not make the
   delta fall when it comes. Only a price that differs from what was expected does. Can be turned off.
@@ -43,6 +46,7 @@ behind your budget you are, in a permanent notification and a widget.
 - Add payments by hand, also for earlier days, and correct them later. Removing a payment can be undone.
 - The Budget page tells when a category is close to its limit, and when it is time for a backup.
 - Search, totals per shop, backup to a file and export to a spreadsheet.
+- Can save a backup every week in a folder you choose. The last five are kept, and nothing else in the folder is touched.
 - Exclude single payments, or always exclude by name or exact amount (rent). All rules, for reading, ignoring and
   excluding, are in one list.
 - A payment reported by both the bank and Vipps within 10 minutes is counted and shown once. Open it to see the other report.
@@ -105,10 +109,12 @@ as `key.b64` and `cert.b64`. Then run this, giving the password of the entry whe
 | `Recurring.kt` | Rent, bills and subscriptions: when they come and which payments are theirs |
 | `SetAside.kt` | Makes room for them in the budget, and for purchases that are spread |
 | `Setup.kt` | What the answers in the setup lead to |
+| `Forecast.kt` | What you usually spend, and when you are back on budget |
 | `Fixes.kt` | What the user can put right about recurring payments, which goes before what the app thinks |
 | `Planned.kt` | Payments that are added on their day without a notification |
 | `Gaps.kt` | Missed payments, small savings and purchases paid with savings, from the balance |
 | `Backup.kt` | Backup and spreadsheet formats |
+| `AutoBackup.kt` | The weekly backup, and the folder it is saved in |
 | `PaymentListener.kt` | Receives the notifications |
 | `Surfaces.kt` | Notification, widget and the 15 minute tick |
 | `Repo.kt` | Storage |

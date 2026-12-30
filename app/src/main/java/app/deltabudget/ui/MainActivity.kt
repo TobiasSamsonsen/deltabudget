@@ -6,35 +6,27 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -68,9 +60,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) asked = askedFor(intent)
         enableEdgeToEdge()
         setContent {
-            val dark = isSystemInDarkTheme()
-            val context = LocalContext.current
-            MaterialTheme(if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)) { Root(asked) { asked = null } }
+            AppTheme { Root(asked) { asked = null } }
         }
     }
 
@@ -87,7 +77,15 @@ private enum class Tab(val label: String, val icon: Int) {
     SETTINGS("Settings", R.drawable.ic_settings),
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** What is open on top of a tab. */
+private enum class Deeper { MONTH, AFFORD, CATEGORY, RECURRING, SORT, NOTIFICATIONS, CATEGORIES }
+
+/** The page that is shown. It keeps what it is about, also while it slides away. */
+private data class Place(val tab: Tab, val deeper: Deeper?, val month: YearMonth?, val category: String?) {
+    val key = listOfNotNull(tab, deeper, month.takeIf { deeper == Deeper.MONTH }, category).joinToString(" ")
+    val order = tab.ordinal * 2 + if (deeper == null) 0 else 1
+}
+
 @Composable
 private fun Root(asked: Long?, onAsked: () -> Unit) {
     val repo = LocalContext.current.repo
@@ -108,6 +106,7 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
     var month by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var showNotes by rememberSaveable { mutableStateOf(false) }
+    var affording by rememberSaveable { mutableStateOf(false) }
     var rulesFirst by rememberSaveable { mutableStateOf(false) }
     var openTx by rememberSaveable { mutableStateOf<Long?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -120,6 +119,9 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
     var setup by rememberSaveable { mutableStateOf<Step?>(null) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var choosingGraph by rememberSaveable { mutableStateOf(false) }
+    var toTop by remember { mutableIntStateOf(0) }
+    // Where the tabs were scrolled to, to come back to.
+    val kept = rememberSaveableStateHolder()
     var fillGap by rememberSaveable { mutableStateOf<Long?>(null) }
     LaunchedEffect(asked) {
         if (asked != null) {
@@ -129,8 +131,10 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
         }
     }
     val snackbar = remember { SnackbarHostState() }
+    val touch = touch()
     LaunchedEffect(repo) {
         repo.changes.collectLatest {
+            touch.done()
             if (snackbar.showSnackbar(it.text, "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) it.undo()
         }
     }
@@ -139,25 +143,33 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
         missedPayments(ledger.txs, settings.dismissedGaps, now - 31 * 24 * 3_600_000L)
     }
 
-    val shownMonth = month?.takeIf { tab == Tab.HISTORY }?.let(YearMonth::parse)
+    val state = remember(settings, ledger, now) { snapshot(settings, ledger, now) }
     val shownSpending = spendingMonth?.let(YearMonth::parse) ?: settings.monthOf(now.date())
-    // Screens on top of a tab, which the arrow and the back gesture both close.
-    val isDeeper = showNotes || editing || shownMonth != null || tab == Tab.SPENDING && (sorting || recurring || category != null)
-    fun close() = when {
-        showNotes -> showNotes = false
-        editing -> editing = false
-        tab == Tab.SPENDING && sorting -> sorting = false
-        tab == Tab.SPENDING && recurring -> recurring = false
-        tab == Tab.SPENDING -> category = null
-        else -> month = null
+    // Which one is in front if several are open, which the arrow and the back gesture close one at a time.
+    fun front() = when {
+        showNotes -> Deeper.NOTIFICATIONS
+        editing -> Deeper.CATEGORIES
+        tab == Tab.BUDGET && affording -> Deeper.AFFORD
+        tab == Tab.HISTORY && month != null -> Deeper.MONTH
+        tab == Tab.SPENDING && sorting -> Deeper.SORT
+        tab == Tab.SPENDING && recurring -> Deeper.RECURRING
+        tab == Tab.SPENDING && category != null -> Deeper.CATEGORY
+        else -> null
     }
-    BackHandler(tab != Tab.BUDGET || showNotes) {
-        when {
-            isDeeper -> close()
-            tab == Tab.HISTORY && query.isNotEmpty() -> query = ""
-            else -> tab = Tab.BUDGET
-        }
+    val deeper = front()
+    val place = Place(tab, deeper, if (deeper == Deeper.MONTH) month?.let(YearMonth::parse) else shownSpending, category.takeIf { deeper == Deeper.CATEGORY })
+    // Looks at what is open when it is called, as whoever closes it can have been given this a while ago.
+    fun close() = when (front()) {
+        Deeper.NOTIFICATIONS -> showNotes = false
+        Deeper.CATEGORIES -> editing = false
+        Deeper.AFFORD -> affording = false
+        Deeper.MONTH -> month = null
+        Deeper.SORT -> sorting = false
+        Deeper.RECURRING -> recurring = false
+        Deeper.CATEGORY -> category = null
+        null -> tab = Tab.BUDGET
     }
+    val isSearching = deeper == null && tab == Tab.HISTORY && query.isNotEmpty()
 
     setup?.let { from ->
         CompositionLocalProvider(LocalCategorizing provides categorizing) { RecurringSetup(settings, ledger, now, from) { setup = null } }
@@ -166,89 +178,83 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        when {
-                            showNotes -> "Notifications"
-                            editing -> "Categories"
-                            tab == Tab.SPENDING && sorting -> "Shops to sort"
-                            tab == Tab.SPENDING && recurring -> "Recurring payments"
-                            tab == Tab.SPENDING && category != null -> categorizing.of.name(category)
-                            shownMonth != null -> settings.title(shownMonth)
-                            tab == Tab.BUDGET -> settings.title(settings.monthOf(now.date()))
-                            else -> tab.label
-                        },
-                    )
+            TopBar(
+                when (deeper) {
+                    Deeper.NOTIFICATIONS -> "Notifications"
+                    Deeper.CATEGORIES -> "Categories"
+                    Deeper.AFFORD -> "Can I afford it?"
+                    Deeper.MONTH -> settings.title(place.month!!)
+                    Deeper.SORT -> "Shops to sort"
+                    Deeper.RECURRING -> "Recurring payments"
+                    Deeper.CATEGORY -> categorizing.of.name(category)
+                    null -> if (tab == Tab.BUDGET) settings.title(settings.monthOf(now.date())) else tab.label
                 },
-                navigationIcon = {
-                    if (isDeeper) {
-                        IconButton({ close() }) { Icon(painterResource(R.drawable.ic_back), "Back") }
-                    }
-                },
+                if (deeper != null) ({ close() }) else null,
                 actions = {
-                    if (tab == Tab.BUDGET && !showNotes) {
+                    Appearing(tab == Tab.BUDGET && deeper == null) {
                         IconButton({ rulesFirst = false; showNotes = true }) { Icon(painterResource(R.drawable.ic_notifications), "Recent notifications") }
                     }
-                    if (shownMonth != null && !showNotes && !editing) TextButton({ choosingGraph = true }) { Text("Graph") }
-                    if (tab == Tab.SPENDING && !isDeeper) TextButton({ editing = true }) { Text("Categories") }
+                    Appearing(deeper == Deeper.MONTH) { TextButton({ choosingGraph = true }) { Text("Graph") } }
+                    Appearing(tab == Tab.SPENDING && deeper == null) { TextButton({ editing = true }) { Text("Categories") } }
                 },
             )
         },
         bottomBar = {
-            NavigationBar {
-                Tab.entries.forEach {
-                    NavigationBarItem(
-                        selected = tab == it,
-                        onClick = {
-                            month = null
-                            spendingMonth = null
-                            category = null
-                            showNotes = false
-                            sorting = false
-                            recurring = false
-                            editing = false
-                            tab = it
-                        },
-                        icon = { Icon(painterResource(it.icon), null) },
-                        label = { Text(it.label) },
-                    )
-                }
+            TabBar(
+                Tab.entries.map { it.label to it.icon }, tab.ordinal,
+                action = { AddButton("Add a payment") { adding = true } },
+            ) {
+                if (place.deeper == null && it == tab.ordinal) toTop++
+                month = null
+                spendingMonth = null
+                category = null
+                showNotes = false
+                affording = false
+                sorting = false
+                recurring = false
+                editing = false
+                tab = Tab.entries[it]
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
-        floatingActionButton = {
-            if (tab == Tab.BUDGET && !showNotes) {
-                FloatingActionButton({ adding = true }) { Icon(painterResource(R.drawable.ic_add), "Add a payment") }
-            }
-        },
     ) { padding ->
-        val modifier = Modifier.padding(padding).consumeWindowInsets(padding)
-        CompositionLocalProvider(LocalCategorizing provides categorizing) { when {
-            showNotes -> NotificationsScreen(settings, ledger, now, rulesFirst, modifier)
-            editing -> CategoriesScreen(settings, settings.monthOf(now.date()), modifier)
-            tab == Tab.SPENDING && sorting -> SortScreen(modifier)
-            tab == Tab.SPENDING && recurring -> RecurringScreen(settings, ledger, now, { setup = it }, modifier)
-            tab == Tab.SPENDING && category != null -> CategoryScreen(
-                settings, ledger, now, shownSpending, category?.ifEmpty { null }, { openTx = it.id }, modifier,
-            )
-            tab == Tab.SPENDING -> SpendingScreen(
-                settings, ledger, now, shownSpending, { spendingMonth = it.toString() }, { category = it.orEmpty() }, { sorting = true }, { recurring = true }, modifier,
-            )
-            tab == Tab.SETTINGS -> SettingsScreen(settings, snapshot(settings, ledger, now), { rulesFirst = true; showNotes = true }, { editing = true }, modifier)
-            shownMonth != null -> MonthScreen(
-                settings, snapshot(settings, ledger, now, shownMonth), ledger, now, { openTx = it.id },
-                onShop = { query = it; month = null }, modifier,
-            )
-            tab == Tab.HISTORY -> HistoryScreen(
-                settings, ledger, now, query, { query = it }, { month = it.toString() }, { openTx = it.id }, modifier,
-            )
-            else -> HomeScreen(settings, snapshot(settings, ledger, now), ledger, gaps, { openTx = it.id }, { fillGap = it.id }, { spendingMonth = null; sorting = false; recurring = false; category = it; tab = Tab.SPENDING }, { spendingMonth = null; sorting = false; category = null; recurring = true; tab = Tab.SPENDING }, { setup = Step.WHY }, modifier)
-        } }
+        // What is on a page can be seen behind the bar, and ends above it.
+        val top = PaddingValues(top = padding.calculateTopPadding())
+        val modifier = Modifier.padding(top).consumeWindowInsets(top)
+        fun openCategory(id: String) { spendingMonth = null; sorting = false; recurring = false; category = id; tab = Tab.SPENDING }
+        fun openRecurring() { spendingMonth = null; sorting = false; category = null; recurring = true; tab = Tab.SPENDING }
+        CompositionLocalProvider(LocalCategorizing provides categorizing, LocalBarHeight provides padding.calculateBottomPadding(), LocalToTop provides toTop) {
+            Pages(place, Place::key, Place::order, modifier, if (isSearching || tab == Tab.BUDGET && deeper == null) null else ({ close() })) { shown ->
+                val page = Modifier
+                when (shown.deeper) {
+                    Deeper.NOTIFICATIONS -> NotificationsScreen(settings, ledger, now, rulesFirst, page)
+                    Deeper.CATEGORIES -> CategoriesScreen(settings, settings.monthOf(now.date()), page)
+                    Deeper.AFFORD -> AffordScreen(settings, ledger, now, { openCategory(it) }, { openRecurring() }, page)
+                    Deeper.MONTH -> MonthScreen(
+                        settings, remember(settings, ledger, now, shown.month) { snapshot(settings, ledger, now, shown.month!!) }, ledger, now, { openTx = it.id },
+                        onShop = { query = it; month = null }, page,
+                    )
+                    Deeper.SORT -> SortScreen(page)
+                    Deeper.RECURRING -> RecurringScreen(settings, ledger, now, { setup = it }, page)
+                    Deeper.CATEGORY -> CategoryScreen(settings, ledger, now, shown.month!!, shown.category?.ifEmpty { null }, { openTx = it.id }, page)
+                    null -> kept.SaveableStateProvider(shown.tab) { when (shown.tab) {
+                        Tab.BUDGET -> HomeScreen(
+                            settings, state, ledger, gaps, { openTx = it.id }, { fillGap = it.id }, { openCategory(it) }, { openRecurring() },
+                            { setup = Step.WHY }, { affording = true }, page,
+                        )
+                        Tab.HISTORY -> HistoryScreen(settings, ledger, now, query, { query = it }, { month = it.toString() }, { openTx = it.id }, page)
+                        Tab.SPENDING -> SpendingScreen(
+                            settings, ledger, now, shown.month!!, { spendingMonth = it.toString() }, { category = it.orEmpty() }, { sorting = true }, { recurring = true }, page,
+                        )
+                        Tab.SETTINGS -> SettingsScreen(settings, state, { rulesFirst = true; showNotes = true }, { editing = true }, page)
+                    } }
+                }
+            }
+            BackHandler(isSearching) { query = "" }
+        }
     }
 
     CompositionLocalProvider(LocalCategorizing provides categorizing) {
-
         ledger.txs.find { it.id == openTx }?.let { key(it.id) { TxSheet(it, ledger, now, { tx -> openTx = null; categorising = tx.id }, { tx -> openTx = tx.id }) { openTx = null } } }
         ledger.txs.find { it.id == categorising }?.let { CategorySheet(it, categorizing.of) { categorising = null } }
         gaps.find { it.id == fillGap }?.let { AddDialog(now, it) { fillGap = null } }

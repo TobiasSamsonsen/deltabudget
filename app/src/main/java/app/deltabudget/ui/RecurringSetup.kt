@@ -1,6 +1,5 @@
 package app.deltabudget.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -22,19 +21,15 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,9 +56,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.deltabudget.Applied
 import app.deltabudget.Ledger
 import app.deltabudget.Period
@@ -89,7 +85,7 @@ import java.time.LocalDate
 
 enum class Step { WHY, HOME, FOUND, OTHERS, BUDGET, REVIEW }
 
-private enum class Ask { WHICH, AMOUNT, WHEN }
+private enum class Ask { AMOUNT, WHICH, WHEN }
 
 /** One that is being added, a question at a time. */
 @Serializable
@@ -107,7 +103,9 @@ private data class Adding(
     val day: Long? = null,
     val auto: Boolean = true,
     val category: String? = null,
-)
+) {
+    val ask get() = asks[at]
+}
 
 @Serializable
 private data class Draft(
@@ -129,7 +127,7 @@ private class Kind(val name: String, val emoji: String, val category: String, va
 
 private val KINDS = listOf(
     Kind("Electricity", "⚡", "home", varies = true), Kind("Internet", "🌐", "home"), Kind("Phone", "📱", "home"), Kind("Insurance", "🛡️", "home"),
-    Kind("Loan", "🏦", "home"), Kind("Gym", "🏋️", "health"), Kind("Streaming", "📺", "subscriptions"), Kind("Travel card", "🚌", "transport"),
+    Kind("Loan", "🏦", "home"), Kind("Gym", "🏋️", "fitness"), Kind("Streaming", "📺", "subscriptions"), Kind("Travel card", "🚌", "transport"),
 )
 
 private const val SHOWN = 6
@@ -184,44 +182,41 @@ fun RecurringSetup(settings: Settings, ledger: Ledger, now: Long, from: Step, on
         }
     }
     fun forward(a: Adding) = if (a.at < a.asks.lastIndex) change(a.copy(at = a.at + 1)) else add(a)
-    BackHandler { back() }
 
     Scaffold(
         topBar = {
             Column {
-                TopAppBar(
-                    title = { Text(if (from == Step.WHY) "Recurring payments" else "Add payments") },
-                    navigationIcon = { IconButton({ back() }) { Icon(painterResource(R.drawable.ic_back), "Back") } },
-                    actions = { TextButton({ if (draft.items.isEmpty()) onClose() else leaving = true }) { Text("Close") } },
-                )
+                TopBar(if (from == Step.WHY) "Recurring payments" else "Add payments", { back() }) {
+                    TextButton({ if (draft.items.isEmpty()) onClose() else leaving = true }) { Text("Close") }
+                }
                 // Never empty, and a question within a step counts as part of the way.
                 val part = draft.adding?.let { (it.at + 1f) / (it.asks.size + 1) } ?: 0f
-                LinearProgressIndicator({ (steps.indexOf(draft.step) + 1 + part) / (steps.size + 1) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                Box(Modifier.padding(horizontal = 16.dp)) { UsedBar((steps.indexOf(draft.step) + 1 + part) / (steps.size + 1)) }
             }
         },
     ) { padding ->
         Box(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
-            // Each question starts at its top.
-            key(draft.step, draft.adding?.at) {
-                val a = draft.adding
+            // Each question starts at its top. One on its way out stays as it was answered.
+            Pages(draft, { it.step to it.adding?.ask }, { it.step.ordinal * 10 + (it.adding?.ask?.ordinal ?: -1) }, onBack = { back() }) { shown ->
+                val a = shown.adding
                 val choices = remember { candidates(settings, ledger, categorizer, today, items.map { it.shop }.toSet(), a?.isHome == true).take(SHOWN) }
                 val setup = Setup(items, draft.declined, draft.makeRoom == true, if (hasBudget && !draft.newBudget) null else typedBudget)
                 when {
-                    a != null -> when (a.asks[a.at]) {
+                    a != null -> when (a.ask) {
                         Ask.WHICH -> WhichStep(
                             a, choices,
                         ) { tx -> change(a.copy(from = tx.id, at = 1)) }
-                        Ask.AMOUNT -> AmountStep(a, ::change, if (choices.isEmpty()) null else ({ change(a.copy(asks = listOf(Ask.WHICH, Ask.WHEN), at = 0)) })) { forward(a) }
-                        Ask.WHEN -> WhenStep(a, payment(a.from), today, ::change) { forward(a) }
+                        Ask.AMOUNT -> AmountStep(a, { change(it) }, if (choices.isEmpty()) null else ({ change(a.copy(asks = listOf(Ask.WHICH, Ask.WHEN), at = 0)) })) { forward(a) }
+                        Ask.WHEN -> WhenStep(a, payment(a.from), today, { change(it) }) { forward(a) }
                     }
-                    draft.step == Step.WHY -> WhyStep { go(1) }
-                    draft.step == Step.HOME -> HomeStep(
+                    shown.step == Step.WHY -> WhyStep { go(1) }
+                    shown.step == Step.HOME -> HomeStep(
                         draft.items.find { it.id == draft.home }, today,
                         onYes = { name -> change(Adding(name, "🏠", isHome = true, asks = TYPED, category = "home")) },
                         onNone = { draft = draft.copy(items = draft.items.filter { it.id != draft.home }, home = null); go(1) },
                     ) { go(1) }
-                    draft.step == Step.FOUND -> FoundStep(found, draft.declined, { draft = draft.copy(declined = it) }) { go(1) }
-                    draft.step == Step.OTHERS -> OthersStep(
+                    shown.step == Step.FOUND -> FoundStep(found, draft.declined, { draft = draft.copy(declined = it) }) { go(1) }
+                    shown.step == Step.OTHERS -> OthersStep(
                         items, today,
                         onRemove = { r ->
                             draft = if (r in draft.items) draft.copy(items = draft.items - r, home = draft.home.takeIf { it != r.id }) else draft.copy(declined = draft.declined + r.shop)
@@ -235,7 +230,7 @@ fun RecurringSetup(settings: Settings, ledger: Ledger, now: Long, from: Step, on
                             onClose()
                         }
                     }
-                    draft.step == Step.BUDGET -> BudgetStep(
+                    shown.step == Step.BUDGET -> BudgetStep(
                         settings, ledger, now, setup, draft.makeRoom, draft.newBudget, draft.budget,
                         onRoom = { draft = draft.copy(makeRoom = it, newBudget = false) },
                         onNew = { draft = draft.copy(makeRoom = null, newBudget = true) },
@@ -263,14 +258,14 @@ private fun Page(
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMediumEmphasized)
             if (text != null) Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         content()
     }
     if (onNext != null || other != null) Column(Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (onNext != null) Button(onNext, Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled) { Text(next, style = MaterialTheme.typography.titleMedium) }
-        if (other != null) TextButton(onOther, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(other) }
+        if (other != null) TextButton(onOther, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(other, textAlign = TextAlign.Center) }
     }
 }
 
@@ -345,7 +340,9 @@ private fun OthersStep(items: List<Recurring>, today: LocalDate, onRemove: (Recu
             InfoCard({ onAdd(kind) }, Modifier.weight(1f), padding = 0.dp) {
                 Row(Modifier.heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                     Emoji(kind?.emoji ?: "➕")
-                    Text(kind?.name ?: "Other", style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    // Shrinks rather than breaks a long word when the text is set large.
+                    val style = MaterialTheme.typography.bodyLarge
+                    Text(kind?.name ?: "Other", style = style, maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(8.sp, style.fontSize))
                 }
             }
         }
@@ -365,7 +362,7 @@ private fun OthersStep(items: List<Recurring>, today: LocalDate, onRemove: (Recu
 private fun ItemCard(r: Recurring, today: LocalDate, onRemove: (() -> Unit)?) = InfoCard(modifier = Modifier, padding = 0.dp) {
     Row(Modifier.padding(start = 16.dp, end = if (onRemove == null) 16.dp else 4.dp, top = 8.dp, bottom = 8.dp).heightIn(min = 48.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
         val category = LocalCategorizing.current.of.let { it[it.current(Shops.category(r.name, it.learned))]?.emoji }
-        Emoji(r.emoji.ifEmpty { category ?: UNKNOWN })
+        EmojiCircle(r.emoji.ifEmpty { category ?: UNKNOWN })
         Column(Modifier.weight(1f)) {
             Text(r.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Hint("${r.price().capital()}, ${r.every.short}")
@@ -496,7 +493,7 @@ private fun ReviewStep(settings: Settings, ledger: Ledger, now: Long, setup: Set
     Page("This is your month", null, "Save", onNext = onSave) {
         Column {
             Text("Yours to spend", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("${money(s.perDay)} a day", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+            Text("${money(s.perDay)} a day", style = MaterialTheme.typography.displaySmallEmphasized)
         }
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             BudgetBar(fixed, budget)

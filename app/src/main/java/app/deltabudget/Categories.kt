@@ -13,7 +13,12 @@ data class Category(
     val countPaid: Boolean = true,
     /** Whether what is received in it counts when it does not pay back a purchase. Null to go by the settings. */
     val countReceived: Boolean? = null,
+    /** Whether the user has said that it is something they have to pay for. Null to go by [ESSENTIAL]. */
+    val essential: Boolean? = null,
 ) {
+    /** What is not is called extras, which could be cut to get back on budget; see [Habits]. */
+    val isEssential get() = essential ?: (id in ESSENTIAL)
+
     fun limitFor(month: YearMonth): Long? =
         limits.filterKeys { it <= month.toString() }.maxByOrNull { it.key }?.value?.takeIf { it > 0 }
 
@@ -28,6 +33,9 @@ data class Part(val category: String, val amount: Long)
 @Serializable
 data class ShopRule(val shop: String, val category: String)
 
+/** Those that come with the app and that most people cannot go without. */
+private val ESSENTIAL = setOf("groceries", "transport", "home", "health", "education", "children", "pets")
+
 val DEFAULT_CATEGORIES = listOf(
     Category("groceries", "Groceries", "🛒"),
     Category("eating", "Eating out", "🍽️"),
@@ -41,6 +49,8 @@ val DEFAULT_CATEGORIES = listOf(
     Category("fun", "Fun", "🎬"),
     Category("travel", "Travel", "✈️"),
     Category("gifts", "Gifts", "🎁"),
+    Category("fitness", "Fitness", "🏋️"),
+    Category("care", "Personal care", "💇"),
     // Not for everyone, so they start behind "More".
     Category("gambling", "Gambling", "🎰", hidden = true),
     Category("savings", "Savings", "🐷", hidden = true),
@@ -54,7 +64,35 @@ val DEFAULT_CATEGORIES = listOf(
  * Adds, once, the categories that have come with the app since these settings were made. Not those the user has removed.
  * If they have made one with the same name, that is used for the shops in it.
  */
-fun Settings.withNewCategories(): Settings {
+fun Settings.withNewCategories(): Settings = withHiddenCategories().withHealthDivided()
+
+/** What was a part of Health until after 1.7.1, and other names the user can have given it. */
+private val FROM_HEALTH = mapOf(
+    "fitness" to setOf("fitness", "gym", "workout", "training", "trening"),
+    "care" to setOf("personal care", "beauty", "hairdresser", "frisør"),
+)
+
+/**
+ * Takes [FROM_HEALTH] out of Health, once. The new ones count and are shown as it is, and what is in them stays with it if the
+ * user has removed it or put it in another.
+ */
+private fun Settings.withHealthDivided(): Settings {
+    if (hasHealthDivided) return this
+    val health = categories.find { it.id == "health" }
+    val new = DEFAULT_CATEGORIES.filter { d -> d.id in FROM_HEALTH && categories.none { it.id == d.id } && d.id !in movedCategories }
+    val moved = new.mapNotNull { d ->
+        val own = categories.find { it.id != "health" && it.name.trim().lowercase() in FROM_HEALTH.getValue(d.id) }?.id
+        (own ?: "health".takeIf { health == null })?.let { d.id to it }
+    }.toMap()
+    val added = new.filter { it.id !in moved }.map { it.copy(hidden = health!!.hidden, countPaid = health.countPaid, countReceived = health.countReceived) }
+    return copy(
+        categories = categories + added, movedCategories = movedCategories + moved, hasHealthDivided = true,
+        // Such as a gym from the setup, for the payments the app adds from now on.
+        recurring = recurring.map { r -> if (r.category != "health") r else Shops.category(r.name)?.takeIf { it in FROM_HEALTH }?.let { r.copy(category = moved[it] ?: it) } ?: r },
+    )
+}
+
+private fun Settings.withHiddenCategories(): Settings {
     if (hasNewCategories) return this
     val new = DEFAULT_CATEGORIES.filter { d -> d.hidden && categories.none { it.id == d.id } && d.id !in movedCategories }
     val own = new.mapNotNull { d -> categories.find { it.name.trim().equals(d.name, ignoreCase = true) }?.let { d.id to it.id } }.toMap()
@@ -76,6 +114,10 @@ fun Settings.withCategory(category: Category) = copy(
 fun Settings.withShopRule(shop: String, category: String?) = copy(
     shopRules = shopRules.filter { it.shop != shop } + listOfNotNull(category?.let { ShopRule(shop, it) }),
 )
+
+// For [Shops.fold]. Outside of it, as its tables are folded while it is made.
+private val accents = Regex("['’´`\\p{Mn}]")
+private val signs = Regex("[^\\p{L}\\p{Nd}]+")
 
 /** Recognises shops by name. Banks shorten, capitalise and add to the names, so only whole words are compared. */
 object Shops {
@@ -118,10 +160,12 @@ object Shops {
             skyshowtime, discovery plus, storytel, bookbeat, fabel, ebok plus, audible, podimo, untold, strim, rikstv, allente, canal digital, aftenposten, vg, vg pluss, dagbladet, dagbladet pluss, dagens naeringsliv, dn no, e24, schibsted, bergens tidende,
             adresseavisen, stavanger aftenblad, morgenbladet, klassekampen, nettavisen, amedia, new york times, nytimes, openai, chatgpt, claude ai, anthropic, github,
             microsoft 365, microsoft, dropbox, adobe, notion, nordvpn, gigahost, domeneshop, proisp, one com, hetzner, digitalocean, cloudflare, patreon, twitch, playstation plus, playstation network, nintendo, xbox game pass, linkedin""",
-        "health" to """apotek 1, apotek1, vitusapotek, vitus apotek, boots, boots apotek, ditt apotek, farmasiet, apotera, apotekhjem, vitusapotek no, sats, elixia, sats elixia, evo, evo fitness,
-            evofitness, fresh fitness, actic, family sports club, treningseuforia, 3t, spenst, skycatch, crossfit, volvat, aleris, dr dropin, drdropin, kry, eyr, hjemmelegene,
+        "health" to """apotek 1, apotek1, vitusapotek, vitus apotek, boots, boots apotek, ditt apotek, farmasiet, apotera, apotekhjem, vitusapotek no, volvat, aleris, dr dropin, drdropin, kry, eyr, hjemmelegene,
             helsenorge, helfo, convene, oris dental, colosseum tannlege, specsavers, brilleland, interoptik, synsam, krogh optikk, extra optical, alliance optikk, c optikk,
-            kicks, vita, the body shop, body shop, rituals, lyko, blivakker, cutters, adam og eva, nikita, sayso, lush, life, kinsarvik, gymgrossisten, proteinfabrikken, bodylab""",
+            life, kinsarvik""",
+        "fitness" to """sats, elixia, sats elixia, evo, evo fitness, evofitness, fresh fitness, actic, family sports club, treningseuforia, 3t, spenst, skycatch, crossfit,
+            gymgrossisten, proteinfabrikken, bodylab""",
+        "care" to "kicks, vita, the body shop, body shop, rituals, lyko, blivakker, cutters, adam og eva, nikita, sayso, lush",
         "fun" to """odeon, odeon kino, nordisk film kino, nfkino, nfk, filmweb, kinosor, ticketmaster, billettservice, eventim, tikkio, ticketco, hoopla, ebillett, tusenfryd,
             dyreparken, hunderfossen, kongeparken, bowling 1, lucky bowl, leos lekeland, rush trampolinepark, hoppin, escape reality, steam, steamgames, steam games, steampowered,
             playstation, xbox, epic games, blizzard, riot games, skistar, trysil, hemsedal, skimore, oslo vinterpark, munch, munchmuseet, nasjonalmuseet, operaen, den norske opera,
@@ -149,7 +193,9 @@ object Shops {
         "shopping" to "bokhandel, elektronikk, leker, bruktbutikk, fretex",
         "clothes" to "klaer, sko, sport, sportsbutikk, skredder, mote",
         "home" to "mobler, bygg, jernvare, hagesenter, blomster, interior, rorlegger, elektriker, forsikring, strom, bredband, borettslag, sameie, husleie, studentsamskipnaden, studentbolig, studentboliger, kommune",
-        "health" to "apotek, apoteket, lege, legesenter, legekontor, legevakt, tannlege, tannlegene, tannhelse, frisor, barber, optiker, optikk, fysioterapi, fysioterapeut, kiropraktor, psykolog, sykehus, trening, treningssenter, gym, fitness, hudpleie, spa",
+        "health" to "apotek, apoteket, lege, legesenter, legekontor, legevakt, tannlege, tannlegene, tannhelse, optiker, optikk, fysioterapi, fysioterapeut, kiropraktor, psykolog, sykehus",
+        "fitness" to "trening, treningssenter, gym, fitness",
+        "care" to "frisor, barber, hudpleie, spa",
         "fun" to "kino, konsert, teater, museum, bowling, billett, billetter, svommehall, klatresenter, klatring, minigolf, festival, alpinsenter, samfundet, studentersamfundet",
         "travel" to "hotell, hotel, hostel, camping, airlines, airways, flyreiser, reisebyra, turisthytte",
         "gifts" to "gaver, gavebutikk, gullsmed, innsamling",
@@ -163,8 +209,8 @@ object Shops {
 
     /** For names written as one word, such as "Grillrestaurant" and "Torgapoteket". */
     private val endings = listOf(
-        "apotek" to "health", "apoteket" to "health", "legesenter" to "health", "legekontor" to "health", "tannlege" to "health", "frisor" to "health",
-        "tannlegesenter" to "health", "treningssenter" to "health", "restaurant" to "eating", "pizzeria" to "eating", "bakeri" to "eating",
+        "apotek" to "health", "apoteket" to "health", "legesenter" to "health", "legekontor" to "health", "tannlege" to "health", "frisor" to "care",
+        "tannlegesenter" to "health", "treningssenter" to "fitness", "restaurant" to "eating", "pizzeria" to "eating", "bakeri" to "eating",
         "bakeriet" to "eating", "kafe" to "eating", "kafeen" to "eating", "bistro" to "eating", "sushi" to "eating", "parkering" to "transport",
         "taxi" to "transport", "hotell" to "travel", "camping" to "travel", "kino" to "fun", "teater" to "fun", "teatret" to "fun", "museum" to "fun",
         "museet" to "fun", "bokhandel" to "shopping", "mobler" to "home", "forsikring" to "home", "blomster" to "home",
@@ -189,8 +235,7 @@ object Shops {
 
     /** Lower case without accents or punctuation, since "ELKJOP", "Elkjøp" and "Elkjøp*" are the same shop. */
     fun fold(name: String): String = java.text.Normalizer.normalize(name.lowercase(), java.text.Normalizer.Form.NFD)
-        .replace("ø", "o").replace("æ", "ae").replace(Regex("['’´`\\p{Mn}]"), "")
-        .replace(Regex("[^\\p{L}\\p{Nd}]+"), " ").trim()
+        .replace("ø", "o").replace("æ", "ae").replace(accents, "").replace(signs, " ").trim()
 
     /** Burger King calls its restaurants "BK 1234 Storgata". Other names with BK in them are mostly sports clubs. */
     private val numbered = Regex("^bk (?=\\d{3,} )")
@@ -221,24 +266,32 @@ object Shops {
     private fun plain(words: List<String>) = words.filter { w -> w.none(Char::isDigit) }.ifEmpty { words }.joinToString(" ")
 
     /** What tells the shop from others: the chain if it is known, or else its name without shop numbers. */
-    fun key(payee: String): String = keys[payee] ?: words(payee).let { w -> findSpelled(w, chains)?.let { sameAs[it] ?: it } ?: plain(w) }.also {
-        if (keys.size >= KEYS_KEPT) keys.clear()
-        keys[payee] = it
-    }
+    fun key(payee: String): String = known(payee).key
+
+    /** What a name says before the user has said anything. [chain] is as it is written in [chains]. */
+    private class Known(val chain: String?, val plain: String, val key: String, val category: String?)
 
     /** The same names are asked for again and again, for every payment there is. */
-    private val keys = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private const val KEYS_KEPT = 5000
+    private val known = java.util.concurrent.ConcurrentHashMap<String, Known>()
+    private const val KNOWN_KEPT = 5000
+
+    private fun known(payee: String): Known = known[payee] ?: words(payee).let { w ->
+        val chain = findSpelled(w, chains)
+        val plain = plain(w)
+        Known(
+            chain, plain, chain?.let { sameAs[it] ?: it } ?: plain,
+            chain?.let(chains::get) ?: findSpelled(w, words)?.let(words::get) ?: w.firstNotNullOfOrNull { word -> endings.firstOrNull { word.endsWith(it.first) }?.second },
+        )
+    }.also {
+        if (known.size >= KNOWN_KEPT) known.clear()
+        known[payee] = it
+    }
 
     /** False for names that say nothing about what was bought, so that nothing is learned from them. */
     fun isShop(payee: String, appName: String) = key(payee) !in nameless && !payee.trim().equals(appName.trim(), ignoreCase = true)
 
     /** The category of a shop, going by what the user has said about it first. */
-    fun category(payee: String, learned: Map<String, String> = emptyMap()): String? {
-        val words = words(payee)
-        val chain = findSpelled(words, chains)
-        return chain?.let { learned[sameAs[it] ?: it] ?: learned[it] } ?: learned[plain(words)] ?: chain?.let(chains::get)
-            ?: findSpelled(words, this.words)?.let(this.words::get)
-            ?: words.firstNotNullOfOrNull { w -> endings.firstOrNull { w.endsWith(it.first) }?.second }
+    fun category(payee: String, learned: Map<String, String> = emptyMap()): String? = known(payee).run {
+        chain?.let { learned[key] ?: learned[it] } ?: learned[plain] ?: category
     }
 }

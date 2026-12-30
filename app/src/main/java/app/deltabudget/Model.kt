@@ -235,6 +235,8 @@ data class Settings(
     val billsFirst: Boolean = false,
     /** False until it has been seen to that [categories] has those that came after 1.7; see [withNewCategories]. */
     val hasNewCategories: Boolean = false,
+    /** False from before Fitness and Personal care were taken out of Health; see [withNewCategories]. */
+    val hasHealthDivided: Boolean = false,
 ) {
     fun budgetFor(month: YearMonth): Long =
         budgets.filterKeys { it <= month.toString() }.maxByOrNull { it.key }?.value

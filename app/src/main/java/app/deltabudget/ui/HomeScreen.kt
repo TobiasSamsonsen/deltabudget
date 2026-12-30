@@ -13,16 +13,13 @@ import android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.deltabudget.AutoBackup
 import app.deltabudget.Due
 import app.deltabudget.FromSavings
 import app.deltabudget.Gap
@@ -80,6 +79,7 @@ fun HomeScreen(
     onCategory: (String) -> Unit,
     onRecurring: () -> Unit,
     onSetup: () -> Unit,
+    onAfford: () -> Unit,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -89,27 +89,30 @@ fun HomeScreen(
         hasAccess = hasListenerAccess(context)
         canNotify = Surfaces.canNotify(context)
     }
-    val month = ledger.txs.filter { settings.monthOf(it.time.date()) == s.month && it.status != Status.IGNORED && !ledger.isMerged(it) }
-    val portions = remember(settings, ledger, s.month, LocalDate.now()) { bills(settings, ledger, LocalDate.now(), ZoneId.systemDefault()).portions(s.month) }
+    // Kept, as all of this is needed before the page can slide in.
+    val month = kept("home month", settings, ledger, s.month) { ledger.txs.filter { settings.monthOf(it.time.date()) == s.month && it.status != Status.IGNORED && !ledger.isMerged(it) } }
+    val portions = kept("home portions", settings, ledger, s.month, LocalDate.now()) { bills(settings, ledger, LocalDate.now(), ZoneId.systemDefault()).portions(s.month) }
     val later = portions.filter { it.isLater }
     // These stay, also from earlier months, until they are dealt with.
-    val review = ledger.txs.filter { it.status == Status.REVIEW }
-    val owed = ledger.txs.filter { ledger.owed(it) > 0 }
+    val review = remember(ledger) { ledger.txs.filter { it.status == Status.REVIEW } }
+    val owed = kept("owed", ledger) { ledger.txs.filter { ledger.owed(it) > 0 } }
 
     val categorizer = LocalCategorizing.current.of
-    val unsorted = remember(categorizer) { categorizer.unsorted() }
-    val near = remember(categorizer, s.month) { nearLimits(settings, breakdown(bills(settings, ledger, LocalDate.now(), ZoneId.systemDefault()), categorizer, settings.window(s.month)), s.month) }
+    val unsorted = kept("unsorted", categorizer) { categorizer.unsorted() }
+    val near = kept("near", categorizer, s.month) { nearLimits(settings, breakdown(bills(settings, ledger, LocalDate.now(), ZoneId.systemDefault()), categorizer, settings.window(s.month)), s.month) }
     val today = LocalDate.now()
-    val coming = remember(categorizer, today) {
+    val coming = kept("coming", categorizer, today) {
         due(settings, ledger, categorizer, today).filter { it.counts && !it.isLost && it.next <= today.plusDays(COMING_DAYS) }
     }
-    val asked = remember(categorizer, today) { recognisable(settings, ledger, categorizer, today) }
-    val fromSavings = remember(categorizer, today) { paidFromSavings(settings, ledger, today.minusDays(ASKED_DAYS).startMillis(), today) }
-    val gifts = remember(settings, ledger, today) { unexplainedGifts(settings, ledger, today.minusDays(ASKED_DAYS).startMillis()) }
+    val asked = kept("asked", categorizer, today) { recognisable(settings, ledger, categorizer, today) }
+    val fromSavings = kept("savings", categorizer, today) { paidFromSavings(settings, ledger, today.minusDays(ASKED_DAYS).startMillis(), today) }
+    val gifts = kept("gifts", settings, ledger, today) { unexplainedGifts(settings, ledger, today.minusDays(ASKED_DAYS).startMillis()) }
     // Not in the card, which goes away as soon as the first purchase is chosen.
     var choosingFor by rememberSaveable { mutableStateOf<Long?>(null) }
     ledger.txs.find { it.id == choosingFor }?.let { ChoosePurchase(it, ledger) { choosingFor = null } }
-    val backupDue = remember(settings, ledger) { settings.backupDue(ledger, System.currentTimeMillis()) }
+    val backupDue = kept("backup", settings, ledger) { settings.backupDue(ledger, System.currentTimeMillis()) }
+    val autoBackup by context.repo.autoBackup.collectAsStateWithLifecycle()
+    val stopped = autoBackup?.takeIf { it.hasStopped(System.currentTimeMillis()) }
 
     var showOwed by rememberSaveable { mutableStateOf(false) }
 
@@ -123,24 +126,25 @@ fun HomeScreen(
         asked.forEach { (r, tx) -> add("is${r.id}" to { RecognizeCard(r, tx) }) }
         fromSavings.forEach { add("savings${it.purchase.id}" to { SavingsCard(it, onOpen) }) }
         gaps.forEach { add("gap${it.id}" to { GapCard(it, onFillGap) }) }
-        if (backupDue) add("backup" to { BackupCard(settings.lastBackup) })
+        if (stopped != null) add("stopped" to { StoppedCard(stopped) }) else if (backupDue) add("backup" to { BackupCard(settings.lastBackup) })
         val shop = unsorted.firstOrNull()
-        if (shop != null && settings.askedAway != today.toEpochDay()) add("ask" to {
+        if (shop != null && settings.askedAway != today.toEpochDay()) add("ask${shop.txs[0].id}" to {
             AskCard(shop) { context.repo.update { it.copy(askedAway = LocalDate.now().toEpochDay()) } }
         })
     }
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
-        if (s.monthBudget == 0L) item { BudgetSetup(s.month) } else item { Hero(s) }
-        if (!hasAccess) item { AccessCard() }
+    LazyColumn(modifier.fillMaxSize(), tabList(), contentPadding = pageEnd()) {
+        if (s.monthBudget == 0L) part("budget") { BudgetSetup(s.month) } else part("hero") { Hero(s) }
+        if (s.monthBudget > 0) group { row("afford") { AffordRow(settings, ledger, System.currentTimeMillis(), onAfford) } }
+        if (!hasAccess) part("access") { AccessCard() }
         // One at a time, as the rest can wait.
         questions.firstOrNull()?.let { (key, card) ->
-            item(key) { card() }
-            if (questions.size > 1) item("more") {
+            part(key) { card() }
+            if (questions.size > 1) part("more") {
                 Hint(if (questions.size == 2) "1 more question after this" else "${questions.size - 1} more questions after this", Modifier.padding(horizontal = 32.dp))
             }
         }
-        if (coming.isNotEmpty()) item("coming") { ComingCard(coming, today, settings.setAside, onRecurring) }
+        if (coming.isNotEmpty()) part("coming") { ComingCard(coming, today, settings.setAside, onRecurring) }
         group {
             rows(near.size, { "limit${near[it].first.id}" }) {
                 val (category, total) = near[it]
@@ -163,15 +167,15 @@ fun HomeScreen(
         }
         payments(month.filter { it.status != Status.REVIEW }, ledger, onOpen, portions.ofSpread())
         spreadPayments(later, ledger, onOpen)
-        if (month.isEmpty() && later.isEmpty() && hasAccess && s.monthBudget > 0) item {
-            Heading("No payments yet", "They appear here as the notifications arrive.")
+        if (month.isEmpty() && later.isEmpty() && hasAccess && s.monthBudget > 0) part("none") {
+            Empty(R.drawable.ic_receipt, "No payments yet", "They appear here as the notifications arrive.")
         }
     }
 }
 
 @Composable
 private fun Hero(s: Snapshot) = HeroCard(
-    s.recovery?.let { "Over budget, back on track $it" } ?: "Left to spend right now", money(s.delta, sign = true), deltaColor(s.delta),
+    s.recovery?.let { "Over budget, back on track $it at the earliest" } ?: "Left to spend right now", s.delta, sign = true,
 ) {
     DeltaBar(s.barFraction)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -216,14 +220,32 @@ private fun ComingCard(coming: List<Due>, today: LocalDate, setAside: Boolean, o
 private fun BackupCard(last: Long) {
     val repo = LocalContext.current.repo
     val backUp = rememberBackUp()
+    val everyWeek = rememberAutoBackup()
     QuestionCard(
         "Back up your payments",
         (if (last == 0L) "You have not done it yet." else "It was last done ${last.date().inSentence()}.") +
             " They are only on this phone, and are lost if it is.",
     ) {
         Buttons {
-            Button(backUp) { Text("Back up") }
+            Button(everyWeek) { Text("Back up every week") }
+            OutlinedButton(backUp) { Text("Only this time") }
             TextButton({ repo.update { it.copy(backupAskedAway = LocalDate.now().toEpochDay()) } }) { Text("Not now") }
+        }
+    }
+}
+
+/** The weekly backup does not work, and will not until the user does something. */
+@Composable
+private fun StoppedCard(auto: AutoBackup) {
+    val repo = LocalContext.current.repo
+    val everyWeek = rememberAutoBackup()
+    QuestionCard(
+        "The weekly backup has stopped",
+        "Nothing could be saved in “${auto.name}” since ${auto.last.date().inSentence()}. The folder may have been moved or removed.",
+    ) {
+        Buttons {
+            Button(everyWeek) { Text("Choose a folder") }
+            TextButton({ repo.stopAutoBackup() }) { Text("Turn it off") }
         }
     }
 }

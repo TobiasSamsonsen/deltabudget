@@ -2,20 +2,18 @@ package app.deltabudget.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -77,7 +75,7 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onOpen:
         NoteSheet(note, tx, categories.settings.noteRules.firstOrNull { it.fits(note) }, notes, onClose = onClose)
         return
     }
-    Sheet(onClose) {
+    Sheet(onClose) { close ->
         SheetTop(
             categories.name(tx), (if (tx.incoming) "+" else "") + money(tx.amount, ore = true),
             // One without a notification has a day, but no time.
@@ -87,8 +85,8 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onOpen:
         if (tx.text.isNotBlank() && (tx.status == Status.REVIEW || Parser.balance(tx.text) == null)) Text(tx.text, style = MaterialTheme.typography.bodyMedium)
 
         if (tx.status == Status.REVIEW) Buttons {
-            Button({ repo.setDirection(tx, false); onClose() }) { Text("I paid this") }
-            OutlinedButton({ repo.setDirection(tx, true); onClose() }) { Text("I received this") }
+            Button({ close { repo.setDirection(tx, false) } }) { Text("I paid this") }
+            OutlinedButton({ close { repo.setDirection(tx, true) } }) { Text("I received this") }
         } else {
             Group {
                 if (tx.status == Status.COUNTED || tx.status == Status.EXCLUDED) {
@@ -115,7 +113,7 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onOpen:
             else if (Ledger.isPurchase(tx) && dues.isNotEmpty()) GroupRow("It is a recurring payment", "Choose which one", R.drawable.ic_repeat) { belonging = true }
             if (canSpread(tx, categories.settings)) GroupRow(
                 if (tx.months > 1) "Spread over ${tx.months} months" else "Spread over several months",
-                if (tx.months > 1) spreadText(tx, ledger, categories.settings) else "Count a part of it in each, for something large", R.drawable.ic_spread,
+                if (tx.months > 1) spreadText(ledger.cost(tx), tx.months, tx.time.date(), categories.settings) else "Count a part of it in each, for something large", R.drawable.ic_spread,
             ) { spreading = true }
             if (tx.source == MANUAL) GroupRow("Edit the payment", "Amount, name and day", R.drawable.ic_edit) { editing = true }
             GroupRow("Always exclude", "Leave out every payment like this one", R.drawable.ic_block) { addingRule = true }
@@ -123,12 +121,12 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onOpen:
             if (canCorrect && !correcting) GroupRow("Something wrong?", if (repeats != null && !tx.isPlanned) "Such as that this is not ${repeats.of.name}" else if (note != null) "See the notification, or change what it means" else if (tx.incoming) "Say that you paid it" else "Say that you received it", R.drawable.ic_help) { correcting = true }
         }
         if (correcting) Group("Something wrong?") {
-            if (repeats != null && !tx.isPlanned) GroupRow(repeats.of.isNot(tx), "Take it away from ${repeats.of.name}", R.drawable.ic_repeat) { repo.unlink(repeats.of, tx); onClose() }
+            if (repeats != null && !tx.isPlanned) GroupRow(repeats.of.isNot(tx), "Take it away from ${repeats.of.name}", R.drawable.ic_repeat) { close { repo.unlink(repeats.of, tx) } }
             if (tx.status != Status.REVIEW) GroupSwitch("Money I received", "On if it was paid to you, and off if you paid it", R.drawable.ic_swap, tx.incoming) { repo.setDirection(tx, it) }
             if (note != null) GroupRow("Change how it is read", tx.text, R.drawable.ic_notifications) { reading = true }
             else if (tx.text.isNotBlank()) GroupRow("The notification", tx.text, R.drawable.ic_notifications)
         }
-        Group { GroupRow("Remove", icon = R.drawable.ic_remove) { repo.remove(tx); onClose() } }
+        Group { GroupRow("Remove", icon = R.drawable.ic_remove) { close { repo.remove(tx) } } }
     }
     if (openRecurring && repeats != null) RecurringSheet(repeats, today) { openRecurring = false }
     if (repeating && start != null) RecurringDialog(start, tx, today, "Add a recurring payment", { repo.editRecurring(it, today) }, dues.map { it.of }, { repo.link(it, tx) }) { repeating = false }
@@ -146,23 +144,23 @@ private fun canSpread(tx: Tx, settings: Settings) =
     Ledger.isPurchase(tx) && tx.status == Status.COUNTED && tx.time >= LocalDate.ofEpochDay(settings.startDay).startMillis()
 
 /** Such as "1 000 kr a month, until May 2027". */
-private fun spreadText(tx: Tx, ledger: Ledger, settings: Settings) =
-    "${money(ledger.cost(tx) / tx.months)} a month, until ${settings.title(settings.monthOf(tx.time.date()).plusMonths(tx.months - 1L))}"
+internal fun spreadText(cost: Long, months: Int, from: LocalDate, settings: Settings) =
+    "${money(cost / months)} a month, until ${settings.title(settings.monthOf(from).plusMonths(months - 1L))}"
 
-private val SPREAD_MONTHS = listOf(1, 2, 3, 6, 12, 24)
+internal val SPREAD_MONTHS = listOf(1, 2, 3, 6, 12, 24)
 
 /** Lets a large purchase count a little at a time. */
 @Composable
 private fun SpreadDialog(tx: Tx, ledger: Ledger, settings: Settings, onClose: () -> Unit) {
     val repo = LocalContext.current.repo
-    var months by rememberSaveable { mutableStateOf(tx.months) }
+    var months by rememberSaveable { mutableIntStateOf(tx.months) }
     val new = tx.copy(months = months)
     val then = remember(ledger, months) { Ledger(ledger.txs.map { if (it.id == tx.id) new else it }) }
     Popup("Spread over how many months?", "Save", { repo.spread(tx, months); onClose() }, onClose, enabled = months != tx.months) {
         Segments(SPREAD_MONTHS.map { "$it" }, SPREAD_MONTHS.indexOf(months)) { months = SPREAD_MONTHS[it] }
         Text(
             if (months == 1) "All of it counts on the day you paid."
-            else "${spreadText(new, ledger, settings)}. The first part counts on the day you paid. " +
+            else "${spreadText(ledger.cost(tx), months, tx.time.date(), settings)}. The first part counts on the day you paid. " +
                 if (settings.setAside) "The others are set aside from the start of each month, so what is left to spend does not fall when they count."
                 else "The others count on the first day of each month.",
         )
@@ -386,7 +384,7 @@ fun AddDialog(now: Long, gap: Gap? = null, old: Tx? = null, onClose: () -> Unit)
         else repo.addManual(parsed!!, incoming, name, gap?.until ?: time, gap, category.takeIf { !incoming }, count)
         onClose()
     }
-    Popup(if (old == null) "Add a payment" else "Edit the payment", if (old == null) "Add" else "Save", ::save, onClose, enabled = parsed != null) {
+    Popup(if (old == null) "Add a payment" else "Edit the payment", if (old == null) "Add" else "Save", { save() }, onClose, enabled = parsed != null) {
         if (gap == null && old == null) Segments(listOf("Paid", "Received"), if (incoming) 1 else 0) { incoming = it == 1 }
         MoneyField(amount, { amount = it }, "Amount")
         TextBox(payee, { payee = it }, "Name (optional)")

@@ -20,7 +20,7 @@ class CategoriesTest {
         "H&M NO0123" to "clothes", "KLARNA*ZALANDO" to "clothes", "ZARA 3021 OSLO" to "clothes",
         "IKEA Furuset" to "home", "Tibber Norge AS" to "home",
         "GOOGLE *Spotify" to "subscriptions", "APPLE.COM/BILL" to "subscriptions", "NETFLIX.COM" to "subscriptions",
-        "Apotek 1 Sentrum" to "health", "SATS Colosseum" to "health", "ODEON KINO STORO" to "fun", "Norwegian Air Shuttle" to "travel",
+        "Apotek 1 Sentrum" to "health", "SATS Colosseum" to "fitness", "ODEON KINO STORO" to "fun", "Norwegian Air Shuttle" to "travel",
     )
 
     @Test fun namesAreWrittenInManyWays() = check(
@@ -47,7 +47,7 @@ class CategoriesTest {
 
     @Test fun generalWords() = check(
         "Torgapoteket" to "health", "Tannlege Hansen" to "health", "Napoli Pizza" to "eating", "Grillrestaurant" to "eating", "Fjellhotell" to "travel",
-        "Bergen Parkering" to "transport", "Frisør Anna" to "health",
+        "Bergen Parkering" to "transport", "Frisør Anna" to "care",
     )
 
     @Test fun nearMissesStayUnknown() = check(
@@ -93,7 +93,7 @@ class CategoriesTest {
         assertEquals(DEFAULT_CATEGORIES.map { it.id } - setOf("travel", "alcohol"), s.shownCategories().map { it.id })
         // The one it is in already is there, in its own place
         assertEquals(DEFAULT_CATEGORIES.map { it.id } - "alcohol", s.shownCategories("travel").map { it.id })
-        assertEquals(18, Settings().hiding(*DEFAULT_CATEGORIES.map { it.id }.toTypedArray()).shownCategories("fun").size)
+        assertEquals(20, Settings().hiding(*DEFAULT_CATEGORIES.map { it.id }.toTypedArray()).shownCategories("fun").size)
         // Not suggested either, but what is in them stays
         val flight = Tx(1, 0, 50_000, false, "Norwegian Air Shuttle", BULDER, "Bulder", "", "a", Status.COUNTED)
         val c = Categorizer(s, Ledger(listOf(flight)))
@@ -114,11 +114,34 @@ class CategoriesTest {
         // The user's own is used if there is one, and what they have chosen stays
         val own = old.copy(categories = listOf(Category("c1", "gambling ", "🃏")) + old.categories.map { it.copy(hidden = true) })
         val both = own.withNewCategories()
-        assertEquals(own.categories, both.categories.take(13))
+        assertEquals(own.categories, both.categories.take(15))
         assertEquals(1, both.categories.count { it.name.trim().equals("gambling", ignoreCase = true) })
         val bet = Tx(1, 0, 5_000, false, "NORSK TIPPING AS", BULDER, "Bulder", "", "a", Status.COUNTED)
         assertEquals("c1", Categorizer(both, Ledger(listOf(bet))).main(bet))
         assertEquals("gambling", Categorizer(new, Ledger(listOf(bet))).main(bet))
+    }
+
+    @Test fun healthIsDivided() {
+        val before = Settings(categories = DEFAULT_CATEGORIES.filter { it.id != "fitness" && it.id != "care" }, hasNewCategories = true)
+        fun of(s: Settings, shop: String) = Tx(1, 0, 5_000, false, shop, BULDER, "Bulder", "", "a", Status.COUNTED).let { Categorizer(s, Ledger(listOf(it))).main(it) }
+        val new = before.withNewCategories()
+        assertEquals(before.categories.map { it.id } + listOf("fitness", "care"), new.categories.map { it.id })
+        assertEquals(listOf("fitness", "care", "health"), listOf("SATS", "Cutters", "Apotek 1").map { of(new, it) })
+        assertEquals(listOf(false, false, true), listOf("fitness", "care", "health").map { id -> new.categories.first { it.id == id }.isEssential })
+        // Once, and not what the user has placed
+        val without = new.withoutCategory("fitness", "fun")
+        assertEquals(without, without.withNewCategories())
+        assertEquals("fun", of(without, "SATS"))
+        assertEquals("health", of(before.withShopRule("sats", "health").withNewCategories(), "SATS"))
+        // Health that does not count goes on not counting
+        val off = before.withCategory(before.categories.first { it.id == "health" }.copy(countPaid = false, hidden = true)).withNewCategories()
+        assertTrue(off.categories.filter { it.id in setOf("fitness", "care") }.all { !it.countPaid && it.hidden })
+        // One of their own is used, and what was in Health stays where they have put it
+        val own = before.withCategory(Category("c1", "Gym", "💪")).withNewCategories()
+        assertEquals(listOf("c1", "care"), listOf("SATS", "Cutters").map { of(own, it) })
+        assertEquals(listOf("fun", "fun"), before.withoutCategory("health", "fun").withNewCategories().let { s -> listOf("SATS", "Cutters").map { of(s, it) } })
+        val gym = Recurring(1, "gym", "Gym", 5, Period.MONTH, 3, category = "health")
+        assertEquals(listOf("fitness", "health"), before.copy(recurring = listOf(gym, gym.copy(name = "Tannlege"))).withNewCategories().recurring.map { it.category })
     }
 
     @Test fun shopsOfTheNewCategories() = check(
@@ -129,8 +152,8 @@ class CategoriesTest {
 
     @Test fun theTableOnlyUsesRealCategories() {
         val ids = DEFAULT_CATEGORIES.map { it.id }
-        assertEquals(18, ids.distinct().size)
-        listOf("kiwi", "kfc", "polet", "ruter", "ark", "volt", "ikea", "tidal", "boots", "odeon", "sas", "lekia", "unibet", "nordnet", "udemy", "jollyroom", "zooplus", "warhammer").zip(ids).forEach { (shop, id) ->
+        assertEquals(20, ids.distinct().size)
+        listOf("kiwi", "kfc", "polet", "ruter", "ark", "volt", "ikea", "tidal", "boots", "odeon", "sas", "lekia", "sats", "kicks", "unibet", "nordnet", "udemy", "jollyroom", "zooplus", "warhammer").zip(ids).forEach { (shop, id) ->
             assertTrue("$shop $id", Shops.category(shop) in ids)
         }
     }

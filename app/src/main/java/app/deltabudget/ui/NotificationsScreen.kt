@@ -6,23 +6,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -87,17 +82,15 @@ fun NotificationsScreen(settings: Settings, ledger: Ledger, now: Long, rulesFirs
     var removingExclusion by rememberSaveable { mutableStateOf(-1) }
 
     Column(modifier.fillMaxSize()) {
-        PrimaryTabRow(tab.ordinal) {
-            NotesTab.entries.forEach { Tab(tab == it, { tab = it }, text = { Text(it.label) }, unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        when (tab) {
-            NotesTab.RECENT -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                item {
-                    if (notes.isEmpty()) Heading("Nothing yet", "New ones from the apps you read appear here.")
+        Segments(NotesTab.entries.map { it.label }, tab.ordinal, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { tab = NotesTab.entries[it] }
+        Pages(tab, { it }, { it.ordinal }) { shown -> when (shown) {
+            NotesTab.RECENT -> LazyColumn(Modifier.fillMaxSize(), contentPadding = pageEnd()) {
+                part("top") {
+                    if (notes.isEmpty()) Empty(R.drawable.ic_notifications, "Nothing yet", "New ones from the apps you read appear here.")
                     else Hint("Tap one to change how it is read", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
                 }
                 notes.withIndex().groupBy { it.value.time.date() }.forEach { (day, list) ->
-                    item("day$day") { DayHeading(day.title()) }
+                    part("day$day") { DayHeading(day.title()) }
                     group {
                         rows(list.size, { "${list[it].value.id}#${list[it].index}" }) {
                             val note = list[it].value
@@ -106,7 +99,7 @@ fun NotificationsScreen(settings: Settings, ledger: Ledger, now: Long, rulesFirs
                     }
                 }
             }
-            NotesTab.RULES -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            NotesTab.RULES -> LazyColumn(Modifier.fillMaxSize(), contentPadding = pageEnd()) {
                 group("Your rules", "To add one, tap a notification under Recent. The first that fits is used.") {
                     rows(settings.noteRules.size, { "note$it" }) {
                         val rule = settings.noteRules[it]
@@ -141,7 +134,7 @@ fun NotificationsScreen(settings: Settings, ledger: Ledger, now: Long, rulesFirs
                     }
                 }
             }
-        }
+        } }
     }
     settings.noteRules.getOrNull(removing)?.let { rule ->
         ConfirmRemove(
@@ -198,7 +191,7 @@ private fun NoteRow(note: Note, tx: Tx?, rules: List<NoteRule>, ledger: Ledger, 
             }
         },
         colors = inGroup(),
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.tappable(onClick = onClick),
     )
 }
 
@@ -364,14 +357,17 @@ fun NoteSheet(note: Note, tx: Tx?, rule: NoteRule?, notes: List<Note>, onlyRule:
         else -> "This has to be in the notification above"
     }
 
-    Sheet(onClose, bottom = {
-        TextButton(onClose) { Text("Cancel") }
+    val touch = touch()
+    Sheet(onClose, bottom = { close ->
+        TextButton({ close { } }) { Text("Cancel") }
         Button({
-            if (!onlyRule) {
-                if (ignore) repo.ignore(note) else repo.record(note, ore!!, incoming, name.trim(), count)
+            touch.done()
+            close {
+                if (!onlyRule) {
+                    if (ignore) repo.ignore(note) else repo.record(note, ore!!, incoming, name.trim(), count)
+                }
+                if (always) repo.addNoteRule(newRule, replaced)
             }
-            if (always) repo.addNoteRule(newRule, replaced)
-            onClose()
         }, enabled = valid) { Text("Save") }
     }) {
         SheetTop(
@@ -380,7 +376,7 @@ fun NoteSheet(note: Note, tx: Tx?, rule: NoteRule?, notes: List<Note>, onlyRule:
             else "${note.appName}, ${note.time.date().inSentence()} at ${note.time.clock()}",
         )
         Segments(Meaning.entries.map { it.label }, meaning?.ordinal ?: -1) { meaning = Meaning.entries[it] }
-        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Surface(shape = MaterialTheme.shapes.largeIncreased, color = MaterialTheme.colorScheme.surfaceBright) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!ignore) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -401,8 +397,8 @@ fun NoteSheet(note: Note, tx: Tx?, rule: NoteRule?, notes: List<Note>, onlyRule:
                         Pick.KEYWORD -> "Tap words to ignore every notification with one of them"
                     },
                 )
-                if (ignore) NoteWords(words, emptySet(), emptySet(), emptySet(), keywordsAt, choosing, ::tapped)
-                else NoteWords(words, setOfNotNull(pickedAmount), pickedName?.toSet().orEmpty(), tellingAt, emptySet(), choosing, ::tapped)
+                if (ignore) NoteWords(words, emptySet(), emptySet(), emptySet(), keywordsAt, choosing, { tapped(it) })
+                else NoteWords(words, setOfNotNull(pickedAmount), pickedName?.toSet().orEmpty(), tellingAt, emptySet(), choosing, { tapped(it) })
             }
         }
         if (!ignore) {
@@ -513,6 +509,7 @@ private fun preview(rule: NoteRule, note: Note): String = rule.read(note)!!.let 
 /** The notification with each word to tap, and the values marked. */
 @Composable
 private fun NoteWords(words: Words, amount: Set<Int>, name: Set<Int>, telling: Set<Int>, keywords: Set<Int>, pick: Pick, onTap: (Int) -> Unit) {
+    val touch = touch()
     val colors = MaterialTheme.colorScheme
     val lines = remember(words) {
         words.indices.fold(mutableListOf(mutableListOf<Int>())) { lines, i ->
@@ -541,7 +538,7 @@ private fun NoteWords(words: Words, amount: Set<Int>, name: Set<Int>, telling: S
                 Text(
                     words[i].text,
                     Modifier.clip(MaterialTheme.shapes.small)
-                        .clickable(enabled, role = Role.Button) { onTap(i) }
+                        .clickable(enabled, role = Role.Button) { touch.chose(); onTap(i) }
                         .semantics { if (role != null) contentDescription = "${words[i].text}, $role" }
                         .background(background)
                         .padding(horizontal = 10.dp, vertical = 12.dp),

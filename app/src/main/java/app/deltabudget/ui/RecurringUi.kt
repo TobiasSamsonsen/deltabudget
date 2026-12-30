@@ -1,10 +1,8 @@
 package app.deltabudget.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,16 +15,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,10 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -119,7 +111,7 @@ private fun Due.price() = of.price(amount)
 fun RecurringScreen(settings: Settings, ledger: Ledger, now: Long, onSetup: (Step) -> Unit, modifier: Modifier) {
     val categorizer = LocalCategorizing.current.of
     val today = now.date()
-    val all = remember(categorizer, today) { due(settings, ledger, categorizer, today) }
+    val all = kept("due", categorizer, today) { due(settings, ledger, categorizer, today) }
     val suggested = remember(categorizer, today) { suggestRecurring(settings, ledger, categorizer, today) }
     var open by rememberSaveable { mutableStateOf<Long?>(null) }
     val asked = remember(categorizer, today) { recognisable(settings, ledger, categorizer, today) }
@@ -130,10 +122,10 @@ fun RecurringScreen(settings: Settings, ledger: Ledger, now: Long, onSetup: (Ste
     val (late, coming) = going.partition { it.isLate }
     val (inside, outside) = coming.partition { it.counts }
     val (soon, later) = inside.partition { it.next < monthEnd }
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        if (all.isEmpty()) item("setup") { SetupInvitation({ onSetup(Step.WHY) }, null) }
-        if (counted.isNotEmpty()) item("sum") { Summary(settings, ledger, counted, now) }
-        items(asked.size, { "a${asked[it].first.id}" }) { RecognizeCard(asked[it].first, asked[it].second) }
+    LazyColumn(modifier.fillMaxSize(), contentPadding = pageEnd()) {
+        if (all.isEmpty()) part("setup") { SetupInvitation({ onSetup(Step.WHY) }, null) }
+        if (counted.isNotEmpty()) part("sum") { Summary(settings, ledger, counted, now) }
+        asked.forEach { (r, tx) -> part("a${r.id}") { RecognizeCard(r, tx) } }
         dues("Paid yet?", "There has been no notification. Tap to say what happened.", late, categorizer, today) { open = it.of.id }
         if (all.isNotEmpty()) {
             group { row("add") { AddRow("Add a recurring payment") { onSetup(Step.OTHERS) } } }
@@ -160,7 +152,7 @@ private fun Summary(settings: Settings, ledger: Ledger, inside: List<Due>, now: 
     val month = settings.monthOf(now.date())
     val toCome = inside.stillToCome(settings, month)
     val paid = inside.paid(settings, month)
-    HeroCard("Still to come this month", money(toCome)) {
+    HeroCard("Still to come this month", toCome) {
         if (paid + toCome > 0) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             UsedBar(paid.toFloat() / (paid + toCome))
             Hint("${money(paid)} of ${money(paid + toCome)} is paid")
@@ -206,7 +198,7 @@ private fun SuggestionRow(r: Recurring, today: LocalDate) {
 private fun DueRow(due: Due, categorizer: Categorizer, today: LocalDate, onClick: () -> Unit) = ListItem(
     headlineContent = { Text(due.of.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     leadingContent = {
-        val category = categorizer.current(Shops.category(due.of.name, categorizer.learned))
+        val category = categorizer.current(due.of.category ?: Shops.category(due.of.name, categorizer.learned))
         EmojiCircle(due.of.emoji.ifEmpty { due.last?.let(categorizer::emoji) ?: categorizer[category]?.emoji ?: UNKNOWN })
     },
     supportingContent = {
@@ -226,7 +218,7 @@ private fun DueRow(due: Due, categorizer: Categorizer, today: LocalDate, onClick
         )
     },
     colors = inGroup(),
-    modifier = Modifier.clickable(onClick = onClick),
+    modifier = Modifier.tappable(onClick = onClick),
 )
 
 private fun Due.changed() = "${money(abs(change), ore = true)} ${if (change > 0) "more" else "less"} than before"
@@ -236,7 +228,7 @@ private fun Due.changed() = "${money(abs(change), ore = true)} ${if (change > 0)
 fun RecurringRow(settings: Settings, ledger: Ledger, now: Long, onClick: () -> Unit) {
     val categorizer = LocalCategorizing.current.of
     val today = now.date()
-    val all = remember(categorizer, today) { due(settings, ledger, categorizer, today) }
+    val all = kept("due", categorizer, today) { due(settings, ledger, categorizer, today) }
     val suggested = remember(categorizer, today) { suggestRecurring(settings, ledger, categorizer, today).size }
     GroupRow(
         "Recurring payments",
@@ -258,9 +250,9 @@ fun RecurringSheet(due: Due, today: LocalDate, onClose: () -> Unit) {
     var choosing by rememberSaveable { mutableStateOf(false) }
     var removing by rememberSaveable { mutableStateOf(false) }
     val ledger by repo.ledger.collectAsStateWithLifecycle()
-    // What was done, and how to undo it, is shown behind the sheet.
-    fun then(action: () -> Unit): () -> Unit = { action(); onClose() }
-    Sheet(onClose) {
+    Sheet(onClose) { close ->
+        // What was done, and how to undo it, is shown behind the sheet.
+        fun then(action: () -> Unit): () -> Unit = { close(action) }
         val settings = LocalCategorizing.current.of.settings
         val saved = if (settings.setAside) remember(settings, ledger, due) { bills(settings, ledger, today, ZoneId.systemDefault()).saved(due.of) } else null
         RecurringDetails(
@@ -354,7 +346,7 @@ private fun Payments(due: Due, today: LocalDate, onNotThis: (Tx) -> Unit) = Colu
         Column(
             Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
                 .background(if (isOpen) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent)
-                .clickable(onClickLabel = if (isOpen) "Close" else "Change") { open = if (isOpen) null else tx.id },
+                .clickable(onClickLabel = if (isOpen) "Close" else "Change", onClick = tapping { open = if (isOpen) null else tx.id }),
         ) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = if (isOpen) 12.dp else 0.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 val day = tx.time.toDate()
@@ -507,19 +499,8 @@ fun PeriodChoice(every: Period, onEvery: (Period) -> Unit) {
         FlowRow(Modifier.fillMaxWidth().selectableGroup(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp), maxItemsInEachRow = 2) {
             (COMMON + null).forEach { p ->
                 val on = if (p == null) other else !other && every == p
-                Box(
-                    // An outline shows on any background, also that of a dialog.
-                    Modifier.weight(1f).heightIn(min = 48.dp).clip(MaterialTheme.shapes.medium)
-                        .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                        .border(1.dp, if (on) Color.Transparent else MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
-                        .selectable(on, role = Role.RadioButton) { other = p == null; onEvery(p ?: if (every in COMMON) Period(2, Span.WEEK) else every) }
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                    Alignment.CenterStart,
-                ) {
-                    Text(
-                        if (p == null) "Other" else p.title, style = MaterialTheme.typography.bodyLarge, fontWeight = if (on) FontWeight.SemiBold else null,
-                        color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                    )
+                Option(on, { other = p == null; onEvery(p ?: if (every in COMMON) Period(2, Span.WEEK) else every) }, Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Text(if (p == null) "Other" else p.title, Modifier.padding(horizontal = 8.dp, vertical = 12.dp), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
                 }
             }
         }

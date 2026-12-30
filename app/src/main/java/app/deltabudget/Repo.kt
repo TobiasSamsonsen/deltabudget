@@ -2,14 +2,23 @@ package app.deltabudget
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.net.Uri
 import android.util.Log
 import androidx.core.content.edit
+import androidx.core.net.toUri
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
 import java.time.YearMonth
@@ -37,7 +46,7 @@ class Repo(private val context: Context) {
 
     private fun loadSettings(): Settings =
         prefs.getString("json", null)?.let { json.decodeFromString<Settings>(it).repaired() }?.let { old -> brought(old).also { if (it != old) save(it) } }
-            ?: Settings(startDay = LocalDate.now().toEpochDay(), billsFirst = true, hasNewCategories = true).also(::save)
+            ?: Settings(startDay = LocalDate.now().toEpochDay(), billsFirst = true, hasNewCategories = true, hasHealthDivided = true).also(::save)
 
     /** Settings from an earlier version, up to date. Whatever goes wrong with it, the app must open. */
     private fun brought(s: Settings) = runCatching { s.withBillsFirst(ledger.value, LocalDate.now()) }.getOrElse { s.copy(billsFirst = true) }.withNewCategories()
@@ -338,6 +347,82 @@ class Repo(private val context: Context) {
         update { brought(backup.settings).copy(lastBackup = System.currentTimeMillis()) }
     }
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _autoBackup = MutableStateFlow(prefs.getString("autoBackup", null)?.let { runCatching { json.decodeFromString<AutoBackup>(it) }.getOrNull() })
+
+    /** Null when it is off. */
+    val autoBackup: StateFlow<AutoBackup?> = _autoBackup.asStateFlow()
+    private var isBackingUp = false
+
+    private fun setAutoBackup(value: AutoBackup?) {
+        _autoBackup.value = value
+        prefs.edit { if (value == null) remove("autoBackup") else putString("autoBackup", json.encodeToString(value)) }
+    }
+
+    /** Null if it did not work. */
+    private suspend fun saved(auto: AutoBackup, now: Long): AutoBackup? {
+        val backup = backup()
+        val folder = BackupFolder(context, auto.folder)
+        val file = withContext(Dispatchers.IO) { folder.save("delta-budget-weekly-${now.toDate()}.json", backup.encode()) } ?: return null
+        update { it.copy(lastBackup = now) }
+        val (new, old) = auto.with(file, now)
+        withContext(Dispatchers.IO) { old.forEach(folder::remove) }
+        return new
+    }
+
+    private fun release(folder: String) {
+        runCatching { context.contentResolver.releasePersistableUriPermission(folder.toUri(), FOLDER_ACCESS) }
+    }
+
+    /**
+     * Saves a backup in [folder], and then one every week. Changes nothing if the first one does not work, which [onDone]
+     * is told. Not left to the screen, as what asked for it can be gone before it is done.
+     */
+    fun startAutoBackup(folder: Uri, onDone: (Boolean) -> Unit) {
+        scope.launch { onDone(runCatching { started(folder) }.onFailure { Log.e("Repo", "The weekly backup did not start", it) }.getOrDefault(false)) }
+    }
+
+    private suspend fun started(folder: Uri): Boolean {
+        val old = autoBackup.value
+        val isSame = old?.folder == "$folder"
+        // Fails if it is only for now, as the next one could not be saved then.
+        context.contentResolver.takePersistableUriPermission(folder, FOLDER_ACCESS)
+        val name = withContext(Dispatchers.IO) { BackupFolder(context, "$folder").name() }
+        val new = name?.let { saved(AutoBackup("$folder", it, files = if (isSame) old!!.files else emptyList()), System.currentTimeMillis()) }
+        if (new != null) {
+            if (old != null && !isSame) release(old.folder)
+            setAutoBackup(new)
+        } else if (!isSame) release("$folder")
+        return new != null
+    }
+
+    /** Those that are saved already stay in the folder. */
+    fun stopAutoBackup() {
+        autoBackup.value?.let { release(it.folder) }
+        setAutoBackup(null)
+    }
+
+    /** Saves the weekly backup if it is time for it. [onDone] is always called, and before Android loses patience. */
+    fun autoBackUp(onDone: () -> Unit) {
+        val auto = autoBackup.value
+        val now = System.currentTimeMillis()
+        if (auto == null || isBackingUp || !auto.isDue(now) || txs.isEmpty()) return onDone()
+        isBackingUp = true
+        val job = scope.launch {
+            try {
+                val new = runCatching { saved(auto, now) }.onFailure { Log.e("Repo", "The weekly backup failed", it) }.getOrNull() ?: auto.copy(tried = now)
+                // The user can have turned it off, or chosen another folder, while it was saved.
+                if (autoBackup.value == auto) setAutoBackup(new)
+            } finally {
+                isBackingUp = false
+            }
+        }
+        scope.launch {
+            withTimeoutOrNull(PATIENCE_MS) { job.join() }
+            onDone()
+        }
+    }
+
     /** What was last done to a category, or removed, for the user to undo. */
     val changes = MutableSharedFlow<Change>(extraBufferCapacity = 8)
 
@@ -449,6 +534,8 @@ private const val ANSWER_MS = 5 * 60_000L
 class Change(val text: String, val tx: Long, val undo: () -> Unit)
 
 private const val PLANS = 4
+private const val FOLDER_ACCESS = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+private const val PATIENCE_MS = 30_000L
 private const val NOTES_KEPT = 200
 private const val NOTE_DAYS = 45
 

@@ -5,7 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -19,6 +19,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -49,20 +54,26 @@ import kotlin.math.abs
 
 fun Long.date(): LocalDate = toDate()
 
-fun YearMonth.title(): String = format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH))
+// Made once, as every row has a date.
+private val MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
+private val DAY = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
+private val DAY_AND_YEAR = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.ENGLISH)
+private val SHORT = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
+
+fun YearMonth.title(): String = format(MONTH)
 
 /** "December 2026", or the dates when months do not start on the 1st. */
 fun Settings.title(month: YearMonth): String {
     if (monthStart == 1) return month.title()
-    val short = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
-    return "${firstDay(month).format(short)} – ${firstDay(month.plusMonths(1)).minusDays(1).format(short)}"
+    return "${firstDay(month).format(SHORT)} – ${firstDay(month.plusMonths(1)).minusDays(1).format(SHORT)}"
 }
 
 fun LocalDate.title(today: LocalDate = LocalDate.now()): String = when (this) {
     today -> "Today"
     today.minusDays(1) -> "Yesterday"
     // The year goes without saying only when it is this one.
-    else -> format(DateTimeFormatter.ofPattern(if (year == today.year) "EEEE d MMMM" else "EEEE d MMMM yyyy", Locale.ENGLISH))
+    else -> format(if (year == today.year) DAY else DAY_AND_YEAR)
 }
 
 /** For use after other words. */
@@ -71,7 +82,7 @@ fun LocalDate.inSentence(): String = title().replace("Today", "today").replace("
 fun String.capital() = replaceFirstChar(Char::uppercase)
 
 fun Long.clock(): String =
-    Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
+    Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).format(CLOCK)
 
 @Composable
 fun deltaColor(delta: Long) = colorResource(if (delta < 0) R.color.negative_text else R.color.positive_text)
@@ -79,6 +90,7 @@ fun deltaColor(delta: Long) = colorResource(if (delta < 0) R.color.negative_text
 /** The same bar as in the notification: behind fills to the left of the middle, ahead to the right. */
 @Composable
 fun DeltaBar(fraction: Float, modifier: Modifier = Modifier) {
+    val shown = filling(fraction)
     Row(
         // The figure next to it says the same in words.
         modifier.fillMaxWidth().height(28.dp).clearAndSetSemantics {},
@@ -86,22 +98,27 @@ fun DeltaBar(fraction: Float, modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         @Composable
-        fun half(fill: Float, color: Int, end: Alignment, shape: RoundedCornerShape) = Box(
-            Modifier.weight(1f).height(16.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHighest),
-            contentAlignment = end,
-        ) { Box(Modifier.fillMaxWidth(fill).fillMaxHeight().background(colorResource(color))) }
+        fun half(side: Int, color: Int, shape: RoundedCornerShape) {
+            val fill = colorResource(color)
+            Box(Modifier.weight(1f).height(16.dp).clip(shape).background(trackColor()).drawBehind {
+                val width = size.width * (side * shown.value).coerceIn(0f, 1f)
+                translate(if (side < 0) size.width - width else 0f) { drawOutline(shape.createOutline(Size(width, size.height), layoutDirection, this), fill) }
+            })
+        }
 
-        half((-fraction).coerceAtLeast(0f), R.color.negative, Alignment.CenterEnd, RoundedCornerShape(8.dp, 2.dp, 2.dp, 8.dp))
+        half(-1, R.color.negative, RoundedCornerShape(8.dp, 2.dp, 2.dp, 8.dp))
         Box(Modifier.width(3.dp).height(28.dp).background(MaterialTheme.colorScheme.outline, RoundedCornerShape(2.dp)))
-        half(fraction.coerceAtLeast(0f), R.color.positive, Alignment.CenterStart, RoundedCornerShape(2.dp, 8.dp, 8.dp, 2.dp))
+        half(1, R.color.positive, RoundedCornerShape(2.dp, 8.dp, 8.dp, 2.dp))
     }
 }
 
 /** How large one is among others. [fraction] is of the largest. */
 @Composable
-fun ShareBar(fraction: Float) = Box(
-    Modifier.fillMaxWidth(fraction.coerceIn(.01f, 1f)).height(8.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(0.dp, 4.dp, 4.dp, 0.dp)),
-)
+fun ShareBar(fraction: Float) {
+    val shown = filling(fraction)
+    val color = MaterialTheme.colorScheme.primary
+    Spacer(Modifier.fillMaxWidth().height(8.dp).drawBehind { drawRoundRect(color, size = Size(size.width * shown.value.coerceIn(.01f, 1f), size.height), cornerRadius = CornerRadius(4.dp.toPx())) })
+}
 
 /**
  * Payments under a heading per day, each with what the day cost. [txs] must be newest first. [spread] is what those that
@@ -109,7 +126,7 @@ fun ShareBar(fraction: Float) = Box(
  */
 fun LazyListScope.payments(txs: List<Tx>, ledger: Ledger, onClick: (Tx) -> Unit, spread: Map<Long, Long> = emptyMap()) {
     txs.groupBy { it.time.date() }.forEach { (day, list) ->
-        item("day$day") {
+        part("day$day") {
             DayHeading(day.title(), money(list.sumOf { spread[it.id] ?: ledger.effect(it) }))
         }
         group { rows(list.size, { "tx${list[it].id}" }) { TxRow(list[it], ledger, onClick, part = spread[list[it].id]) } }
@@ -174,7 +191,7 @@ fun TxRow(tx: Tx, ledger: Ledger, onClick: (Tx) -> Unit, showDay: Boolean = fals
             val canChange = tx.status == Status.COUNTED || tx.status == Status.EXCLUDED
             EmojiCircle(
                 categorizing.of.emoji(tx),
-                Modifier.clickable(onClickLabel = "Change category") { if (canChange) categorizing.open(tx) else onClick(tx) }
+                Modifier.clickable(onClickLabel = "Change category", onClick = tapping { if (canChange) categorizing.open(tx) else onClick(tx) })
                     .clearAndSetSemantics {
                         contentDescription = "Category: ${categorizing.of.describe(tx)}"
                         role = Role.Button
@@ -196,7 +213,7 @@ fun TxRow(tx: Tx, ledger: Ledger, onClick: (Tx) -> Unit, showDay: Boolean = fals
             )
         },
         colors = inGroup(),
-        modifier = Modifier.clickable { onClick(tx) },
+        modifier = Modifier.tappable { onClick(tx) },
     )
 }
 

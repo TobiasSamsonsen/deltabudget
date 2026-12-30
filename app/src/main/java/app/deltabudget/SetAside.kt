@@ -39,6 +39,7 @@ class Bills(private val settings: Settings, private val ledger: Ledger, today: L
 
     private val now = settings.monthOf(today)
     private val moved = mutableMapOf<Long, Long>()
+    private val start = LocalDate.ofEpochDay(settings.startDay).startMillis(zone)
 
     private val bills: List<Bill> =
         if (!settings.setAside) emptyList()
@@ -50,10 +51,12 @@ class Bills(private val settings: Settings, private val ledger: Ledger, today: L
     /** Everything that counts, and when. All that is spent in a month is found by going through these. */
     val portions: List<Portion> by lazy { ledger.counted.flatMap { if (isSpread(it)) spread(it) else listOf(Portion(it, time(it), ledger.net(it))) } }
 
-    fun portions(month: YearMonth): List<Portion> = settings.window(month, zone).let { window -> portions.filter { it.time in window } }
+    private val portionsOf = mutableMapOf<YearMonth, List<Portion>>()
+
+    fun portions(month: YearMonth): List<Portion> = portionsOf.getOrPut(month) { settings.window(month, zone).let { window -> portions.filter { it.time in window } } }
 
     /** One from before the first day does not count, and neither does what would come later of it. */
-    private fun isSpread(tx: Tx) = !tx.incoming && tx.months > 1 && tx.time >= LocalDate.ofEpochDay(settings.startDay).startMillis(zone)
+    private fun isSpread(tx: Tx) = !tx.incoming && tx.months > 1 && tx.time >= start
 
     /** Always adds up to what [tx] cost. */
     private fun spread(tx: Tx): List<Portion> {

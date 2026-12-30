@@ -196,6 +196,9 @@ class TickReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         schedule(context)
         context.repo.refresh()
+        // Keeps the app running until it is saved.
+        val pending = goAsync()
+        context.repo.autoBackUp { pending?.finish() }
     }
 
     companion object {

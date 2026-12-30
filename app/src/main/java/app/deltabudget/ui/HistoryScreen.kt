@@ -1,9 +1,7 @@
 package app.deltabudget.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,7 +13,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.deltabudget.BAR_DAYS
 import app.deltabudget.Ledger
@@ -38,7 +34,6 @@ import app.deltabudget.bills
 import app.deltabudget.correcting
 import app.deltabudget.deltas
 import app.deltabudget.firstMonth
-import app.deltabudget.isPlanned
 import app.deltabudget.mentions
 import app.deltabudget.money
 import app.deltabudget.parseMoney
@@ -65,15 +60,15 @@ fun HistoryScreen(
     val current = settings.monthOf(now.date())
     val first = settings.firstMonth.coerceAtMost(current)
     val months = generateSequence(current) { it.minusMonths(1) }.takeWhile { it >= first }.toList()
-    val results = remember(settings, ledger, now) { months.map { snapshot(settings, ledger, now, it) } }
+    val results = kept("history", settings, ledger, now) { months.map { snapshot(settings, ledger, now, it) } }
     // One scale for all, so that months can be compared. A few kroner do not fill it.
     val scale = results.maxOf { maxOf(abs(it.result), it.perDay * BAR_DAYS) }
     val words = query.trim()
     val found = remember(words, ledger) {
         ledger.txs.filter { it.status != Status.IGNORED && !(it.status == Status.DUPLICATE && ledger.isMerged(it)) && (listOf(it) + ledger.reports(it)).any { tx -> tx.mentions(words) } }
     }
-    LazyColumn(modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item("search") {
+    LazyColumn(modifier.fillMaxSize().imePadding(), tabList(), contentPadding = pageEnd()) {
+        part("search") {
             SearchField(query, onQuery, "Search all payments", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         }
         if (words.isEmpty()) {
@@ -92,9 +87,9 @@ fun HistoryScreen(
                 }
             }
         } else {
-            item("total") {
+            if (found.isEmpty()) part("none") { Empty(R.drawable.ic_search, "Nothing found", "Try a part of the name, or the amount.") } else part("total") {
                 val total = money(found.sumOf { ledger.effect(it) })
-                Heading(if (found.isEmpty()) "Nothing found" else total, if (found.size == 1) "1 payment" else "${found.size} payments")
+                Heading(total, if (found.size == 1) "1 payment" else "${found.size} payments")
             }
             payments(found, ledger, onOpen)
         }
@@ -118,28 +113,32 @@ fun MonthScreen(
 ) {
     // Where they count, so that the list adds up to the month. Rent can be paid in the one before.
     val bills = bills(settings, ledger, now.date(), ZoneId.systemDefault())
-    val list = ledger.txs.filter { settings.monthOf(bills.time(it).date()) == s.month && it.status != Status.IGNORED && !ledger.isMerged(it) }
+    val list = remember(bills, s.month) { ledger.txs.filter { settings.monthOf(bills.time(it).date()) == s.month && it.status != Status.IGNORED && !ledger.isMerged(it) } }
+    // Looked up for each day that the finger passes on the graph.
+    val byDay = remember(list) { list.groupBy { bills.time(it).date() } }
     val days = remember(settings, ledger, now, s.month) { deltas(settings, ledger, now, s.month) }
     var picked by rememberSaveable(s.month.toString()) { mutableStateOf<Long?>(null) }
     val day = days.find { it.day.toEpochDay() == picked }
-    val shown = if (day == null) list else list.filter { bills.time(it).date() == day.day }
+    val shown = if (day == null) list else byDay[day.day].orEmpty()
     // What counts of those that are spread, also from the months before.
     val portions = bills.portions(s.month)
-    val spread = portions.ofSpread()
+    val spread = remember(portions) { portions.ofSpread() }
     val later = portions.filter { it.isLater && (day == null || it.time.date() == day.day) }
     var byShop by rememberSaveable { mutableStateOf(false) }
     var correcting by rememberSaveable { mutableStateOf(false) }
     if (correcting) CorrectDialog(settings, ledger, now, s.month) { correcting = false }
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = pageEnd()) {
+        part("result") {
             val current = s.month == settings.monthOf(now.date())
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), Arrangement.spacedBy(16.dp)) {
                 Column {
                     Text(if (current) "Result so far" else "Result", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(money(s.result, sign = true), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold, color = deltaColor(s.result))
+                    Counting(s.result) { Text(money(it, sign = true), style = MaterialTheme.typography.displaySmallEmphasized, color = deltaColor(s.result)) }
                     Hint(s.used(current))
                 }
-                DeltaGraph(days, settings.firstDay(s.month.plusMonths(1)), settings.monthGraph, settings.markDays, day) { picked = it?.day?.toEpochDay() }
+                InfoCard(modifier = Modifier) {
+                    DeltaGraph(days, settings.firstDay(s.month.plusMonths(1)), settings.monthGraph, settings.markDays, day) { picked = it?.day?.toEpochDay() }
+                }
                 // What can be put right about the month, also long after it.
                 Group {
                     GroupRow(
@@ -151,13 +150,13 @@ fun MonthScreen(
             }
         }
         if (list.isEmpty() && portions.isEmpty()) {
-            item { Heading("No payments", "Nothing was recorded this month.") }
+            part("none") { Empty(R.drawable.ic_receipt, "No payments", "Nothing was recorded this month.") }
             return@LazyColumn
         }
-        item {
+        part("view") {
             Segments(listOf("Payments", "Shops"), if (byShop) 1 else 0, Modifier.padding(horizontal = 16.dp)) { byShop = it == 1 }
         }
-        if (day != null) item {
+        if (day != null) part("day") {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Hint(if (shown.isEmpty() && later.isEmpty()) "No payments: ${day.day.inSentence()}" else "Only ${day.day.inSentence()}", Modifier.weight(1f))
                 TextButton({ picked = null }) { Text("Show all") }
@@ -240,5 +239,5 @@ private fun ShopRow(name: String, count: Int, total: Long, onClick: ((String) ->
     supportingContent = { Text(if (count == 1) "1 payment" else "$count payments") },
     trailingContent = { Text(money(total), style = MaterialTheme.typography.titleMedium) },
     colors = inGroup(),
-    modifier = if (onClick != null) Modifier.clickable { onClick(name) } else Modifier,
+    modifier = if (onClick != null) Modifier.tappable { onClick(name) } else Modifier,
 )

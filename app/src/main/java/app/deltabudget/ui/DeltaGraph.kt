@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -71,8 +72,9 @@ fun DeltaGraph(days: List<DayDelta>, end: LocalDate, kind: MonthGraph, mark: Boo
     val choose by rememberUpdatedState(onPick)
     val best = days.maxBy { it.delta }
     val worst = days.minBy { it.delta }
-    fun drag(i: Int) { if (i != latest) choose(days[i]) }
-    fun toggle(i: Int?) = choose(i?.takeIf { it != latest }?.let(days::get))
+    val touch = touch()
+    fun drag(i: Int) { if (i != latest) { touch.passed(); choose(days[i]) } }
+    fun toggle(i: Int?) { touch.chose(); choose(i?.takeIf { it != latest }?.let(days::get)) }
     val description = "Graph of each day. Most ahead ${best.day.title()}, ${money(best.delta, sign = true)}. " +
         "Furthest behind ${worst.day.title()}, ${money(worst.delta, sign = true)}. Last, ${money(days.last().delta, sign = true)}."
 
@@ -85,8 +87,8 @@ fun DeltaGraph(days: List<DayDelta>, end: LocalDate, kind: MonthGraph, mark: Boo
             color = if (shown == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
         )
         val marked = if (mark && shown == null) listOf(best, worst).distinctBy { it.delta }.map(days::indexOf) else emptyList()
-        if (kind == MonthGraph.CALENDAR) DayCalendar(days, end, picked, marked, ::toggle, ::drag)
-        else DayPlot(days, end, kind, picked, marked, ::toggle, ::drag)
+        if (kind == MonthGraph.CALENDAR) DayCalendar(days, end, picked, marked, { toggle(it) }, { drag(it) })
+        else key(kind) { DayPlot(days, end, kind, picked, marked, { toggle(it) }, { drag(it) }) }
         if (kind == MonthGraph.TOTALS) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Key(MaterialTheme.colorScheme.onSurface, "Spent")
             Key(MaterialTheme.colorScheme.outline, "Budget so far")
@@ -103,7 +105,7 @@ private fun Key(color: Color, text: String) {
 /** What all the drawing needs. */
 private class Pens(
     val measurer: TextMeasurer, val small: TextStyle, val strong: TextStyle,
-    val ahead: Color, val behind: Color, val surface: Color, val ink: Color, val zero: Color, val grid: Color,
+    val ahead: Color, val behind: Color, val background: Color, val ink: Color, val zero: Color, val grid: Color,
 ) {
     // What is written needs more room when the text is set large.
     val smallLine = measurer.measure("0", small).size.height
@@ -113,12 +115,20 @@ private class Pens(
 }
 
 @Composable
-private fun pens() = MaterialTheme.colorScheme.run {
-    Pens(
-        rememberTextMeasurer(), MaterialTheme.typography.labelSmall.copy(color = onSurfaceVariant),
-        MaterialTheme.typography.labelMedium.copy(color = onSurface),
-        colorResource(R.color.positive), colorResource(R.color.negative), surface, onSurface, outline, outlineVariant,
-    )
+private fun pens(): Pens {
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    // Room for all that a graph can say, as it is drawn again in each frame while it rises.
+    val measurer = rememberTextMeasurer(128)
+    val (ahead, behind) = colorResource(R.color.positive) to colorResource(R.color.negative)
+    return remember(colors, type, measurer, ahead, behind) {
+        colors.run {
+            Pens(
+                measurer, type.labelSmall.copy(color = onSurfaceVariant), type.labelMedium.copy(color = onSurface),
+                ahead, behind, surfaceBright, onSurface, outline, outlineVariant,
+            )
+        }
+    }
 }
 
 /** All the kinds with the days along the bottom. */
@@ -127,8 +137,8 @@ private fun DayPlot(days: List<DayDelta>, end: LocalDate, kind: MonthGraph, pick
     val pens = pens()
     val count = (end.toEpochDay() - days.first().day.toEpochDay()).toInt()
     val spent = remember(days) { days.runningFold(0L) { sum, d -> sum + d.spent }.drop(1) }
-    val budget = days.indices.map { spent[it] + days[it].delta }
-    val values = if (kind == MonthGraph.TOTALS) spent + budget else days.map { it.delta }
+    val budget = remember(days) { days.indices.map { spent[it] + days[it].delta } }
+    val values = remember(days) { if (kind == MonthGraph.TOTALS) spent + budget else days.map { it.delta } }
     val grid = kind != MonthGraph.SIMPLE
     val amounts = remember(values, pens.small, pens.measurer) {
         ticks(values).map { it to pens.measurer.measure(money(it, sign = kind != MonthGraph.TOTALS), pens.small) }
@@ -140,6 +150,8 @@ private fun DayPlot(days: List<DayDelta>, end: LocalDate, kind: MonthGraph, pick
     fun pick(x: Float, width: Int) = ((x - left) / step(width.toFloat())).roundToInt().coerceIn(days.indices)
 
     val spending = kind == MonthGraph.SPENDING
+    // The days rise from zero the first time they are seen.
+    val rising = filling(1f)
     val written = with(density) { (2 * pens.strongLine + pens.smallLine).toDp() }
     Canvas(
         // Besides what is written, the same room for the graph whatever the size of the text.
@@ -157,9 +169,10 @@ private fun DayPlot(days: List<DayDelta>, end: LocalDate, kind: MonthGraph, pick
         val low = if (grid) amounts.first().first else minOf(0, values.min())
         val high = if (grid) amounts.last().first else maxOf(values.max(), low + 1, 0)
         val step = step(size.width)
+        val risen = rising.value
         fun x(i: Int) = left + i * step
         fun y(amount: Long) = bottom - (amount - low).toFloat() / (high - low) * (bottom - top)
-        fun at(i: Int, amount: Long) = Offset(x(i), y(amount))
+        fun at(i: Int, amount: Long) = Offset(x(i), y(0) + (y(amount) - y(0)) * risen)
         fun rule(y: Float, color: Color) = drawLine(color, Offset(left - inset, y), Offset(size.width, y), 1.dp.toPx())
         fun faded(i: Int) = if (picked == null || picked == i) 1f else 0.4f
         val barWidth = (step - 2.dp.toPx()).coerceIn(1f, 24.dp.toPx())
@@ -176,7 +189,7 @@ private fun DayPlot(days: List<DayDelta>, end: LocalDate, kind: MonthGraph, pick
 
         when (kind) {
             MonthGraph.BARS -> days.forEachIndexed { i, d ->
-                val height = abs(y(d.delta) - zero).coerceAtLeast(1.dp.toPx())
+                val height = abs(at(i, d.delta).y - zero).coerceAtLeast(1.dp.toPx())
                 drawRoundRect(
                     pens.of(d.delta), Offset(x(i) - barWidth / 2, if (d.delta < 0) zero else zero - height),
                     Size(barWidth, height), CornerRadius(2.dp.toPx()), alpha = faded(i),
@@ -212,14 +225,14 @@ private fun DayPlot(days: List<DayDelta>, end: LocalDate, kind: MonthGraph, pick
             val label = pens.measurer.measure("Spent", pens.small)
             drawText(label, topLeft = Offset(left - 14.dp.toPx() - label.size.width, base - label.size.height))
             days.forEachIndexed { i, d ->
-                val height = d.spent.coerceAtLeast(0).toFloat() / most * 44.dp.toPx()
+                val height = d.spent.coerceAtLeast(0).toFloat() / most * 44.dp.toPx() * risen
                 drawRoundRect(pens.small.color, Offset(x(i) - barWidth / 2, base - height), Size(barWidth, height), CornerRadius(2.dp.toPx()), alpha = faded(i))
             }
         }
 
         fun dot(i: Int) {
             val center = at(i, if (kind == MonthGraph.TOTALS) spent[i] else days[i].delta)
-            drawCircle(pens.surface, 6.dp.toPx(), center)
+            drawCircle(pens.background, 6.dp.toPx(), center)
             drawCircle(if (kind == MonthGraph.TOTALS) pens.ink else pens.of(days[i].delta), 4.dp.toPx(), center)
         }
         // The first is the best. The line is always below it, and above the worst, so it does not run through the numbers.
@@ -232,8 +245,8 @@ private fun DayPlot(days: List<DayDelta>, end: LocalDate, kind: MonthGraph, pick
                 (x(i) - width / 2).coerceIn(left - inset, maxOf(left - inset, size.width - width)),
                 y(edge) + if (n == 0) -8.dp.toPx() - height else 8.dp.toPx(),
             )
-            drawRect(pens.surface, from, Size(width, height), alpha = 0.8f)
-            drawText(label, topLeft = from)
+            drawRect(pens.background, from, Size(width, height), alpha = 0.8f)
+            drawText(label, topLeft = from, alpha = risen.coerceIn(0f, 1f))
             if (kind != MonthGraph.BARS) dot(i)
         }
         if (kind != MonthGraph.BARS) {
@@ -267,12 +280,14 @@ private fun DayCalendar(days: List<DayDelta>, end: LocalDate, picked: Int?, mark
         val row = ((at.y - weekdays) / cellHeight).toInt()
         return (row * 7 + column - offset).takeIf { at.y >= weekdays && it in days.indices }
     }
+    val rising = filling(1f)
     Canvas(
         Modifier.fillMaxWidth().height(with(density) { (weekdays + cellHeight * rows).toDp() })
             .pointerInput(days, count, cellHeight) { detectTapGestures { onTap(pick(it, size.width)) } }
             .pointerInput(days, count, cellHeight) { detectHorizontalDragGestures { change, _ -> pick(change.position, size.width)?.let(onDrag) } },
     ) {
         val width = size.width / 7
+        val risen = rising.value
         val gap = 2.dp.toPx()
         fun centered(text: String, style: TextStyle, column: Int, y: Float) {
             val label = pens.measurer.measure(text, style)
@@ -293,7 +308,7 @@ private fun DayCalendar(days: List<DayDelta>, end: LocalDate, picked: Int?, mark
             val corner = CornerRadius(6.dp.toPx())
             val delta = days.getOrNull(i)?.delta
             if (delta == null) drawRoundRect(pens.grid, at, cell, corner, alpha = 0.3f)
-            else drawRoundRect(pens.of(delta), at, cell, corner, alpha = 0.12f + 0.4f * abs(delta) / most)
+            else drawRoundRect(pens.of(delta), at, cell, corner, alpha = 0.12f + 0.4f * abs(delta) / most * risen.coerceIn(0f, 1f))
             if (i == picked || i in marked) {
                 val line = 2.dp.toPx()
                 drawRoundRect(

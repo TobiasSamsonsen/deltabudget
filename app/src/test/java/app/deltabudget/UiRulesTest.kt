@@ -22,10 +22,10 @@ class UiRulesTest {
     fun screensUseTheSharedParts() {
         val own = listOf(
             "AlertDialog", "ModalBottomSheet", "Card", "OutlinedCard", "ElevatedCard", "SegmentedButton", "SingleChoiceSegmentedButtonRow", "Switch",
-            "TextField", "LinearProgressIndicator",
+            "TextField", "LinearProgressIndicator", "ToggleButton", "TopAppBar", "Button", "OutlinedButton", "TextButton", "FilledTonalButton",
+            "IconButton", "FilledTonalIconButton", "FloatingActionButton",
         ).joinToString("|")
-        // The steps of the setup are the one thing with a progress bar of its own.
-        none("Use the shared part", find(screens, "^import androidx\\.compose\\.material3\\.($own)$").filterNot { it == SETUP_PROGRESS })
+        none("Use the shared part", find(screens, "^import androidx\\.compose\\.material3\\.($own)$"))
         // The one for splitting a payment has a plus button.
         none("Use TextBox or MoneyField", find(screens, "import .*\\.OutlinedTextField$", setOf("CategoryUi.kt")))
     }
@@ -34,6 +34,24 @@ class UiRulesTest {
     fun rowsAreInGroups() = screens.forEach { file ->
         val text = file.code().joinToString("\n")
         assertEquals("${file.name}: every ListItem is in a group. See docs/ui-rules.md.", Regex("\\bListItem\\(").findAll(text).count(), Regex("colors = inGroup\\(\\)").findAll(text).count())
+    }
+
+    @Test
+    fun motionAndTouchAreShared() {
+        val others = ui.filter { it.name != "Motion.kt" }
+        none("Use the springs of the theme", find(ui, "\\b(tween|spring|snap|keyframes)(<\\w+>)?\\("))
+        none("Use Touch", find(others, "LocalHapticFeedback|performHapticFeedback"))
+        none("Read it where it is drawn", find(ui, "\\bby (filling|pressing)\\("))
+        none("Use tappable or tapping", find(screens, "\\bclickable\\(").filterNot { "tapping" in it || "touch." in it })
+        none("Use Pages", find(screens.filter { it.name != "Motion.kt" }, "\\bAnimatedContent\\("))
+        none("Use part, or the list jumps", find(others.filter { it.name != "Parts.kt" }, "^\\s*(if \\(.*\\) )?item(\\(| \\{)").filterNot { "ChooseRow" in it })
+    }
+
+    /** Compose takes `::save` for the same each time, so a button would go on saving what was typed before. */
+    @Test
+    fun localFunctionsAreGivenAsLambdas() = ui.forEach { file ->
+        val local = Regex("(?m)^ {4,}fun (\\w+)\\(").findAll(file.readText()).map { it.groupValues[1] }.toSet()
+        none("Write { save() } and not ::save", find(listOf(file), "(^|[^\\w.])::(${local.joinToString("|").ifEmpty { "-" }})\\b"))
     }
 
     @Test
@@ -63,8 +81,6 @@ class UiRulesTest {
         val named = rules.substringAfter("| For | Use | Not |").substringBefore("\n\n").lines().map { it.split("|") }.filter { it.size > 3 }
             .flatMap { row -> Regex("`(\\w+)`").findAll(row[2]).map { it.groupValues[1] } }
         assertTrue(named.size > 20)
-        none("Named in the rules, but not in the code", named.filterNot { Regex("fun (\\w+\\.)?$it\\(").containsMatchIn(code) })
+        none("Named in the rules, but not in the code", named.filterNot { Regex("fun (<\\w+> )?(\\w+\\.)?$it\\(").containsMatchIn(code) })
     }
 }
-
-private const val SETUP_PROGRESS = "RecurringSetup.kt: import androidx.compose.material3.LinearProgressIndicator"

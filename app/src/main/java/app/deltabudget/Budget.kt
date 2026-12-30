@@ -1,9 +1,5 @@
 package app.deltabudget
 
-import java.math.BigDecimal
-import java.math.RoundingMode
-import java.text.DecimalFormat
-import java.text.DecimalFormatSymbols
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -36,6 +32,8 @@ data class Snapshot(
     val spread: Long = 0,
     /** What of [spent] was paid from what is [setAside]. */
     val covered: Long = 0,
+    /** Days until the next month, when that starts from zero. */
+    val startsOver: Int? = null,
 ) {
     /** The month on its own. */
     val result get() = allowance + covered - spent
@@ -51,6 +49,7 @@ data class Snapshot(
         get() {
             if (delta >= 0 || perDay == 0L) return null
             val days = -delta.toDouble() / perDay
+            if (startsOver != null && startsOver < days) return if (startsOver == 1) "tomorrow" else "in $startsOver days"
             if (mode == Mode.DAILY) return ceil(days).toInt().let { if (it == 1) "tomorrow" else "in $it days" }
             val hours = ceil(days * 24).toInt()
             return if (hours < 48) "in $hours h" else "in ${ceil(days).toInt()} days"
@@ -65,7 +64,7 @@ fun snapshot(
     zone: ZoneId = ZoneId.systemDefault(),
 ): Snapshot {
     val own = monthAlone(settings, ledger, now, month, zone)
-    if (!settings.carryOver) return own
+    if (!settings.carryOver) return own.copy(startsOver = (settings.firstDay(month.plusMonths(1)).toEpochDay() - now.toDate(zone).toEpochDay()).toInt().takeIf { it > 0 })
     val first = settings.monthOf(LocalDate.ofEpochDay(settings.startDay))
     val reset = settings.carryResets.filter { it <= month.toString() }.maxOrNull()?.let(YearMonth::parse)
     val from = if (reset != null && reset > first) reset else first
@@ -111,13 +110,13 @@ private fun monthAlone(settings: Settings, ledger: Ledger, now: Long, month: Yea
     val bills = bills(settings, ledger, now.toDate(zone), zone)
     val aside = bills.of(month)
     val counted = bills.portions(month)
-    val today = now.toDate(zone)
+    val today = now.toDate(zone).let { it.startMillis(zone) until it.plusDays(1).startMillis(zone) }
     return Snapshot(
         month = month,
         monthBudget = budget,
         allowance = without(aside.total, released(settings, now, month, zone), budget),
         spent = counted.sumOf { it.amount },
-        spentToday = counted.filter { it.time.toDate(zone) == today }.sumOf { it.amount - aside.covers(it.tx) },
+        spentToday = counted.filter { it.time in today }.sumOf { it.amount - aside.covers(it.tx) },
         perDay = (budget - aside.total) / settings.daysIn(month),
         mode = settings.mode,
         setAside = aside.total,
@@ -177,11 +176,16 @@ fun Tx.net() = if (incoming) -amount else amount
 
 /** 123450 -> "1 235 kr". Whole kroner unless [ore] is asked for and there are any. */
 fun money(amount: Long, sign: Boolean = false, ore: Boolean = false): String {
-    val symbols = DecimalFormatSymbols().apply { groupingSeparator = '\u00A0'; decimalSeparator = ',' }
+    // Written out by hand, as there are many of these on a page, and one in each frame while an amount counts.
     val showOre = ore && amount % 100 != 0L
-    val digits = DecimalFormat(if (showOre) "#,##0.00" else "#,##0", symbols)
-        .apply { roundingMode = RoundingMode.HALF_UP }
-        .format(BigDecimal.valueOf(abs(amount), 2))
+    val whole = (if (showOre) abs(amount) / 100 else (abs(amount) + 50) / 100).toString()
+    val digits = buildString {
+        whole.forEachIndexed { i, digit ->
+            if (i > 0 && (whole.length - i) % 3 == 0) append('\u00A0')
+            append(digit)
+        }
+        if (showOre) append(',').append((abs(amount) % 100).toString().padStart(2, '0'))
+    }
     val prefix = when {
         digits == "0" -> ""
         amount < 0 -> "\u2212"

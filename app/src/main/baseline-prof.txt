@@ -1,0 +1,3 @@
+# Tells Android to prepare all of the app's own code ahead of time, and not only that of the libraries, which bring their own.
+HSPLapp/deltabudget/**->**(**)**
+Lapp/deltabudget/**;

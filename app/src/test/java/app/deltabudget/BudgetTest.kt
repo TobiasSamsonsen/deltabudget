@@ -68,6 +68,17 @@ class BudgetTest {
         assertNull(snapshot(base, Ledger(emptyList()), at(2)).recovery)
     }
 
+    @Test fun nextMonthCanStartFromZeroBeforeThat() {
+        val s = base.copy(carryOver = false)
+        fun of(s: Settings, day: Int) = snapshot(s, Ledger(listOf(tx(3_600_000, at(day)))), at(day)).recovery
+        assertEquals("in 2 days", of(s, 29))
+        assertEquals("tomorrow", of(s, 30))
+        assertEquals("tomorrow", of(s.copy(mode = Mode.CONTINUOUS), 30))
+        assertEquals("in 6 days", of(base, 30))
+        // Not when it is made up for before the month ends
+        assertEquals("in 2 days", snapshot(s, Ledger(listOf(tx(350_000))), at(2)).recovery)
+    }
+
     @Test fun deltaPerDay() {
         val txs = listOf(tx(50_000, at(1, 12)), tx(300_000, at(3, 12)), tx(20_000, at(3, 13), incoming = true))
         fun of(s: Settings, now: Long) = deltas(s, Ledger(txs), now, nov).also {

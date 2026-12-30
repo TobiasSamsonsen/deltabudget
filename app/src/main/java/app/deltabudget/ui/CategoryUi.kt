@@ -4,7 +4,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -19,14 +18,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -109,10 +104,10 @@ fun CategorySheet(tx: Tx, categorizer: Categorizer, onClose: () -> Unit) {
     var choosingShown by rememberSaveable { mutableStateOf(false) }
     val categories = categorizer.settings.categories
     val first = categorizer.settings.shownCategories(main)
-    Sheet(onClose) {
+    Sheet(onClose) { close ->
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
-            Text(categorizer.name(tx), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(money(tx.amount, ore = true), style = MaterialTheme.typography.titleLarge)
+            Text(categorizer.name(tx), Modifier.weight(1f), style = MaterialTheme.typography.titleLargeEmphasized, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(money(tx.amount, ore = true), style = MaterialTheme.typography.titleLargeEmphasized)
         }
         tx.parts.forEach { part ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -149,6 +144,7 @@ fun CategorySheet(tx: Tx, categorizer: Categorizer, onClose: () -> Unit) {
                 },
                 isError = typed && !fits,
                 singleLine = true,
+                shape = MaterialTheme.shapes.large,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             )
         }
@@ -172,8 +168,7 @@ fun CategorySheet(tx: Tx, categorizer: Categorizer, onClose: () -> Unit) {
                                 category.id == main && !(hasShop && always && categorizer.automatic(tx) != main) -> null
                                 else -> repo.categorise(tx, category.id, hasShop && always)
                             }
-                            change?.let(repo.changes::tryEmit)
-                            onClose()
+                            close { change?.let(repo.changes::tryEmit) }
                         }
                     }
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -198,23 +193,37 @@ private fun ShownCategories(settings: Settings, onClose: () -> Unit) {
     }
 }
 
+/** What the user has to pay for. The rest is what could be cut; see [AffordScreen]. */
 @Composable
-private fun Tile(category: Category, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) = Surface(
-    selected, onClick, modifier.fillMaxHeight(),
-    enabled = enabled,
-    shape = MaterialTheme.shapes.medium,
-    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-    contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .4f),
-) {
-    Column(Modifier.heightIn(min = 64.dp).padding(horizontal = 4.dp, vertical = 8.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-        Emoji(category.emoji)
-        // Shrinks rather than breaks a long word when the text is set large.
-        Text(
-            category.name, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            autoSize = TextAutoSize.StepBased(8.sp, MaterialTheme.typography.labelMedium.fontSize),
-        )
+fun EssentialCategories(settings: Settings, onClose: () -> Unit) {
+    val repo = LocalContext.current.repo
+    ListPopup("Choose what is essential", onClose, "Done", "What you have to pay for. The rest is extras, which you could cut to get back on budget.") {
+        items(settings.categories.size, { settings.categories[it].id }) {
+            val c = settings.categories[it]
+            CheckRow("${c.emoji} ${c.name}", null, c.isEssential) { on -> repo.update { s -> s.withCategory(c.copy(essential = on)) } }
+        }
     }
 }
+
+/** Opens [EssentialCategories]. To be put in a [group]. */
+@Composable
+fun EssentialRow(settings: Settings, onClick: () -> Unit) {
+    val names = settings.shownCategories().filter { it.isEssential }.map { it.name }
+    GroupRow("Choose what is essential", if (names.isEmpty()) "Nothing is" else names.joinToString(), R.drawable.ic_essential, onClick = onClick)
+}
+
+@Composable
+private fun Tile(category: Category, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) =
+    Option(selected, onClick, modifier.fillMaxHeight(), enabled) {
+        Column(Modifier.heightIn(min = 64.dp).padding(horizontal = 4.dp, vertical = 8.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+            Emoji(category.emoji)
+            // Shrinks rather than breaks a long word when the text is set large.
+            Text(
+                category.name, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                autoSize = TextAutoSize.StepBased(8.sp, MaterialTheme.typography.labelMedium.fontSize),
+            )
+        }
+    }
 
 /** The likely categories for a shop, one tap each. They stay on one line, and the rest can be reached by dragging it. */
 @Composable
@@ -245,10 +254,10 @@ fun AskCard(shop: Unsorted, onLater: () -> Unit) = QuestionCard("What is ${shop.
 fun SortScreen(modifier: Modifier) {
     val categorizing = LocalCategorizing.current
     val shops = remember(categorizing.of) { categorizing.of.unsorted() }
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item("top") {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = pageEnd()) {
+        part("top") {
             if (shops.isEmpty()) {
-                Heading("All sorted", "Every payment has a category.")
+                Empty(R.drawable.ic_label, "All sorted", "Every payment has a category.")
             } else {
                 Heading("One tap each", "It applies to all payments to the shop, also new ones.")
             }
@@ -279,13 +288,14 @@ fun CategoriesScreen(settings: Settings, month: YearMonth, modifier: Modifier) {
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var forgetting by remember { mutableStateOf<ShopRule?>(null) }
     var choosingShown by rememberSaveable { mutableStateOf(false) }
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    var choosingEssential by rememberSaveable { mutableStateOf(false) }
+    LazyColumn(modifier.fillMaxSize(), contentPadding = pageEnd()) {
         group {
             rows(settings.categories.size, { "c${settings.categories[it].id}" }) {
                 val c = settings.categories[it]
                 val text = listOfNotNull(
                     c.limitFor(month)?.let { limit -> "At most ${money(limit)} a month" }, if (c.countPaid) null else "Paid does not count",
-                    if (c.countReceived == true) "Received counts" else null, if (c.hidden) "Behind “More”" else null,
+                    if (c.countReceived == true) "Received counts" else null, if (c.isEssential) "Essential" else null, if (c.hidden) "Behind “More”" else null,
                 )
                 GroupRow(c.name, text.joinToString(" · ").ifEmpty { null }, emoji = c.emoji) { editing = c.id }
             }
@@ -296,9 +306,10 @@ fun CategoriesScreen(settings: Settings, month: YearMonth, modifier: Modifier) {
                 val shown = settings.categories.count { !it.hidden }
                 GroupRow("Choose which to show", if (shown == settings.categories.size) "All of them" else "$shown of ${settings.categories.size}", R.drawable.ic_label) { choosingShown = true }
             }
+            row("essential") { EssentialRow(settings) { choosingEssential = true } }
         }
         val rules = settings.shopRules.sortedBy { it.shop }
-        if (rules.isEmpty()) item("shops") { Heading("Shops you have placed", "Choose “Always” when you change the category of a payment, and its shop is remembered here.") }
+        if (rules.isEmpty()) part("shops") { Heading("Shops you have placed", "Choose “Always” when you change the category of a payment, and its shop is remembered here.") }
         group("Shops you have placed", "Other shops are recognised by name.") {
             rows(rules.size, { "s${rules[it].shop}" }) {
                 val rule = rules[it]
@@ -308,6 +319,7 @@ fun CategoriesScreen(settings: Settings, month: YearMonth, modifier: Modifier) {
         }
     }
     if (choosingShown) ShownCategories(settings) { choosingShown = false }
+    if (choosingEssential) EssentialCategories(settings) { choosingEssential = false }
     editing?.let { id -> CategoryDialog(settings.categories.find { it.id == id }, settings, month) { editing = null } }
     forgetting?.let { rule ->
         ConfirmRemove(
@@ -330,6 +342,7 @@ private fun CategoryDialog(old: Category?, settings: Settings, month: YearMonth,
     val receivedBefore = old?.countReceived ?: (settings.countGifts && settings.countOtherIncome)
     var paid by rememberSaveable { mutableStateOf(old?.countPaid ?: true) }
     var received by rememberSaveable { mutableStateOf(receivedBefore) }
+    var essential by rememberSaveable { mutableStateOf(old?.isEssential ?: false) }
     val taken = settings.categories.any { it.id != old?.id && it.name.equals(name.trim(), ignoreCase = true) }
     if (removing && old != null) {
         RemoveCategory(old, settings, onClose)
@@ -339,18 +352,19 @@ private fun CategoryDialog(old: Category?, settings: Settings, month: YearMonth,
     fun Category.counting() = copy(countPaid = paid, countReceived = if (received == receivedBefore) countReceived else received)
     fun save() {
         val base = old ?: Category("c${System.currentTimeMillis()}", "", "")
-        val changed = base.copy(name = name.trim(), emoji = emoji.trim().ifEmpty { "🏷️" }).counting()
+        val changed = base.copy(name = name.trim(), emoji = emoji.trim().ifEmpty { "🏷️" }, essential = if (essential == base.isEssential) base.essential else essential).counting()
         val limited = if (amount == changed.limitFor(month) || amount == 0L && changed.limitFor(month) == null) changed else changed.withLimit(month, amount)
         repo.updateCategories { it.withCategory(limited) }
         onClose()
     }
     Popup(
-        if (old == null) "Add a category" else "Edit the category", if (old == null) "Add" else "Save", ::save, onClose,
+        if (old == null) "Add a category" else "Edit the category", if (old == null) "Add" else "Save", { save() }, onClose,
         enabled = name.isNotBlank() && !taken && (limit.isBlank() || amount != null),
     ) {
         TextBox(name, { name = it }, "Name", isError = taken, hint = if (taken) "There is already one with this name" else null)
         TextBox(emoji, { emoji = it.take(12) }, "Emoji", placeholder = "🏷️")
         MoneyField(limit, { limit = it }, "Limit per month (optional)", isError = limit.isNotBlank() && amount == null)
+        SwitchRow("Essential", if (essential) "You have to pay for it" else "An extra, which you could cut to get back on budget", essential) { essential = it }
         SwitchRow("Count what you pay", if (paid) "Payments in it are part of the budget" else "Payments in it are recorded, but do not count", paid) { paid = it }
         SwitchRow("Count what you receive", if (received) "Money received in it is added to what is left to spend" else "Only what pays back a purchase counts", received) { received = it }
         if (old != null && old.counting() != old) {

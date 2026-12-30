@@ -13,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -54,8 +53,10 @@ fun SettingsScreen(settings: Settings, s: Snapshot, onRules: () -> Unit, onCateg
     var hasAccess by remember { mutableStateOf(hasListenerAccess(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { hasAccess = hasListenerAccess(context) }
 
+    val scroll = rememberScrollState()
+    OnToTop { scroll.animateScrollTo(0) }
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+        modifier.fillMaxSize().verticalScroll(scroll).padding(pageEnd()).padding(start = 16.dp, end = 16.dp, top = 8.dp),
         Arrangement.spacedBy(24.dp),
     ) {
         Group("Budget") {

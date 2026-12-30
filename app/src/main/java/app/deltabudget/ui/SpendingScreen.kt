@@ -1,31 +1,22 @@
 package app.deltabudget.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.deltabudget.Breakdown
 import app.deltabudget.CategoryTotal
@@ -65,7 +56,7 @@ private fun month(settings: Settings, ledger: Ledger, now: Long, month: YearMont
     val categorizer = LocalCategorizing.current.of
     // The comparison need not follow the clock by the second.
     val quarter = now / 900_000
-    return remember(categorizer, month, quarter) {
+    return kept("spending $month", categorizer, quarter, now.date()) {
         Month(
             breakdown(bills(settings, ledger, now.date(), ZoneId.systemDefault()), categorizer, settings.window(month)), usual(settings, ledger, categorizer, now, month),
             month == settings.monthOf(now.date()),
@@ -87,7 +78,7 @@ fun SpendingScreen(
 ) {
     val categorizer = LocalCategorizing.current.of
     val m = month(settings, ledger, now, month)
-    val unsorted = remember(categorizer) { categorizer.unsorted().size }
+    val unsorted = kept("unsorted", categorizer) { categorizer.unsorted() }.size
     val current = settings.monthOf(now.date())
     val first = settings.monthOf(LocalDate.ofEpochDay(settings.startDay))
     // A limit is worth seeing before anything is spent, too.
@@ -95,17 +86,15 @@ fun SpendingScreen(
     val rows = m.spending.categories + unused
     val whole = rows.sumOf { it.total.coerceAtLeast(0) }
     val largest = rows.maxOfOrNull { it.total } ?: 0
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item("month") {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                IconButton({ onMonth(month.minusMonths(1)) }, enabled = month > first) { Icon(painterResource(R.drawable.ic_back), "Previous month") }
+    LazyColumn(modifier.fillMaxSize(), tabList(), contentPadding = pageEnd()) {
+        part("month") {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                RoundButton(R.drawable.ic_back, "Previous month", { onMonth(month.minusMonths(1)) }, enabled = month > first)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(settings.title(month), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(money(m.spending.total), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+                    Fading(settings.title(month), Alignment.Center) { Text(it, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Counting(m.spending.total) { Text(money(it), style = MaterialTheme.typography.displaySmallEmphasized) }
                 }
-                IconButton({ onMonth(month.plusMonths(1)) }, enabled = month < current) {
-                    Icon(painterResource(R.drawable.ic_back), "Next month", Modifier.rotate(180f))
-                }
+                RoundButton(R.drawable.ic_forward, "Next month", { onMonth(month.plusMonths(1)) }, enabled = month < current)
             }
         }
         group {
@@ -114,7 +103,7 @@ fun SpendingScreen(
             }
             if (month == current) row("recurring") { RecurringRow(settings, ledger, now, onRecurring) }
         }
-        if (rows.isEmpty() && m.spending.received.isEmpty()) item("none") { Heading("No payments", "There are none that count this month.") }
+        if (rows.isEmpty() && m.spending.received.isEmpty()) part("none") { Empty(R.drawable.ic_receipt, "No payments", "There are none that count this month.") }
         group {
             rows(rows.size, { "c${rows[it].id}" }) {
                 val row = rows[it]
@@ -141,11 +130,11 @@ fun limitText(total: Long, limit: Long) =
 
 @Composable
 private fun CategoryRow(emoji: String, name: String, total: Long, fraction: Float?, text: String, isOver: Boolean, onClick: (() -> Unit)?) = Row(
-    Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it }.padding(horizontal = 16.dp, vertical = 10.dp),
+    Modifier.fillMaxWidth().let { if (onClick != null) it.tappable(onClick = onClick) else it }.padding(horizontal = 16.dp, vertical = 10.dp),
     horizontalArrangement = Arrangement.spacedBy(16.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    Emoji(emoji, Modifier.widthIn(min = 32.dp))
+    EmojiCircle(emoji)
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
@@ -172,11 +161,11 @@ fun CategoryScreen(settings: Settings, ledger: Ledger, now: Long, month: YearMon
     val category = categorizer[id]
     val limit = category?.limitFor(month)
     var limiting by rememberSaveable { mutableStateOf(false) }
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item("top") {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = pageEnd()) {
+        part("top") {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(settings.title(month), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(money(total.total), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold)
+                Counting(total.total) { Text(money(it), style = MaterialTheme.typography.displaySmallEmphasized) }
                 if (limit != null) {
                     val isOver = total.total > limit
                     UsedBar(total.total.toFloat() / limit, if (isOver) colorResource(R.color.negative) else MaterialTheme.colorScheme.primary)
@@ -193,10 +182,10 @@ fun CategoryScreen(settings: Settings, ledger: Ledger, now: Long, month: YearMon
         }
         // The days are told in the rows, as few of them have more than one payment.
         val entries = total.entries.sortedByDescending { it.tx.time }
-        group(if (entries.size == 1) "1 payment" else "${entries.size} payments") {
+        if (entries.isNotEmpty()) group(if (entries.size == 1) "1 payment" else "${entries.size} payments") {
             rows(entries.size, { "tx${entries[it].tx.id}" }) { TxRow(entries[it].tx, ledger, onOpen, showDay = true, part = entries[it].amount) }
         }
-        if (entries.isEmpty()) item("none") { Heading("No payments", "There are none in this category this month.") }
+        if (entries.isEmpty()) part("none") { Empty(R.drawable.ic_receipt, "No payments", "There are none in this category this month.") }
     }
     if (limiting && category != null) LimitDialog(category, month, settings.title(month)) { limiting = false }
 }
