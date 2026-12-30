@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -38,6 +39,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
@@ -669,7 +671,12 @@ fun Sheet(onClose: () -> Unit, bottom: (@Composable (close: (() -> Unit) -> Unit
         snapshotFlow { state.currentValue }.first { it != SheetValue.Hidden }
         snapshotFlow { state.targetValue }.drop(1).collect { if (!isClosing) touch.pulled() }
     }
-    ModalBottomSheet(onClose, sheetState = state, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+    // Stays below the status bar, instead of making room for it within. That room changes as the sheet is dragged, and so would its height,
+    // which makes Material put it back where it was.
+    ModalBottomSheet(
+        onClose, Modifier.statusBarsPadding(), state, containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        contentWindowInsets = { BottomSheetDefaults.standardWindowInsets },
+    ) {
         Column(if (bottom != null) Modifier.imePadding() else Modifier) {
             Column(
                 Modifier.weight(1f, fill = false).growing().verticalScroll(rememberScrollState())
