@@ -36,11 +36,28 @@ class Repo(private val context: Context) {
     val settings: StateFlow<Settings> = _settings.asStateFlow()
 
     private fun loadSettings(): Settings =
-        prefs.getString("json", null)?.let { json.decodeFromString<Settings>(it).repaired() }?.let { old -> billsFirst(old).also { if (it != old) save(it) } }
-            ?: Settings(startDay = LocalDate.now().toEpochDay(), billsFirst = true).also(::save)
+        prefs.getString("json", null)?.let { json.decodeFromString<Settings>(it).repaired() }?.let { old -> brought(old).also { if (it != old) save(it) } }
+            ?: Settings(startDay = LocalDate.now().toEpochDay(), billsFirst = true, hasNewCategories = true).also(::save)
 
-    /** Whatever goes wrong with it, the app must open. */
-    private fun billsFirst(s: Settings) = runCatching { s.withBillsFirst(ledger.value, LocalDate.now()) }.getOrElse { s.copy(billsFirst = true) }
+    /** Settings from an earlier version, up to date. Whatever goes wrong with it, the app must open. */
+    private fun brought(s: Settings) = runCatching { s.withBillsFirst(ledger.value, LocalDate.now()) }.getOrElse { s.copy(billsFirst = true) }.withNewCategories()
+
+    /** Does [change], and lets payments count or not as their categories say after it. Those are returned as they were; see [recounted]. */
+    private fun following(also: Long? = null, change: () -> Unit): List<Tx> {
+        val before = Categorizer(settings.value, ledger.value)
+        change()
+        val new = recounted(before, Categorizer(settings.value, ledger.value), settings.value.monthStart(LocalDate.now()), also)
+        if (new.isEmpty()) return emptyList()
+        new.forEach(db::update)
+        reload()
+        val changed = new.map { it.id }.toSet()
+        return before.ledger.txs.filter { it.id in changed }
+    }
+
+    /** For what can change which categories payments are in, or whether those count. */
+    fun updateCategories(change: (Settings) -> Settings) {
+        following { update(change) }
+    }
 
     private fun save(s: Settings) = prefs.edit { putString("json", json.encodeToString(s)) }
 
@@ -142,9 +159,11 @@ class Repo(private val context: Context) {
             _notes.value = db.notes()
         }
         val result = ingest(note, settings.value, txs, notes.value) ?: return
-        result.exclude?.let { db.setStatus(it, Status.EXCLUDED) }
-        db.insert(result.tx)
-        reload()
+        following {
+            result.exclude?.let { db.setStatus(it, Status.EXCLUDED) }
+            db.insert(result.tx)
+            reload()
+        }
     }
 
     /** Records what the user says [note] means, in place of what the app made of it. */
@@ -162,8 +181,10 @@ class Repo(private val context: Context) {
         // One the user has counted already stays so.
         val asks = incoming && count && tx.viaVipps && (turned || old?.status != Status.COUNTED)
         val new = if (asks) received(tx, ledger.value, settings.value.countsByItself(tx)) else tx
-        if (old != null) db.update(new) else db.insert(new)
-        reload()
+        following(old?.id) {
+            if (old != null) db.update(new) else db.insert(new)
+            reload()
+        }
     }
 
     /** Removes what was recorded for [note], if anything. */
@@ -180,8 +201,10 @@ class Repo(private val context: Context) {
         val key = if (gap != null) "$GAP_KEY${gap.id}" else "$MANUAL${System.currentTimeMillis()}"
         val tx = Tx(0, time, amount, incoming, payee, MANUAL, "Added by you", "", key, Status.COUNTED, category = category)
         val excluded = settings.value.rules.any { it.matches(tx) }
-        db.insert(if (excluded) tx.copy(status = Status.EXCLUDED) else if (incoming && !count) received(tx, ledger.value, false) else tx)
-        reload()
+        following {
+            db.insert(if (excluded) tx.copy(status = Status.EXCLUDED) else if (incoming && !count) received(tx, ledger.value, false) else tx)
+            reload()
+        }
     }
 
     /** Corrects a payment that was added by hand. */
@@ -309,15 +332,16 @@ class Repo(private val context: Context) {
         db.replaceAll(backup.payments)
         _ledger.value = Ledger(db.all())
         // It is in a file, or it could not have been restored.
-        update { billsFirst(backup.settings).copy(lastBackup = System.currentTimeMillis()) }
+        update { brought(backup.settings).copy(lastBackup = System.currentTimeMillis()) }
     }
 
-    /** What was last done to a category, or removed, for the user to undo or extend. */
+    /** What was last done to a category, or removed, for the user to undo. */
     val changes = MutableSharedFlow<Change>(extraBufferCapacity = 8)
 
     /**
-     * Puts what is left of [tx] after its parts in [category]. For a shop that is not known yet this is learned,
-     * unless [everywhere] says otherwise; for others it is more likely that this one payment is different.
+     * Puts what is left of [tx] after its parts in [category]. With [everywhere] this is learned for all payments to
+     * the shop. If that is not said, it is for a shop that is not known yet; for others it is more likely that this one
+     * payment is different.
      */
     fun categorise(tx: Tx, category: String, everywhere: Boolean? = null): Change {
         val categorizer = Categorizer(settings.value, ledger.value)
@@ -325,25 +349,31 @@ class Repo(private val context: Context) {
         val to = categorizer[category]!!.name
         val name = categorizer.name(tx)
         val previous = settings.value.shopRules.find { it.shop == shop }?.category
-        val undo = {
+        val always = shop != null && everywhere ?: (categorizer.main(tx) == null)
+        val recounted = following(tx.id) {
+            if (always) _settings.value = settings.value.withShopRule(shop!!, category).also(::save)
+            put(tx.copy(category = if (always) null else category))
+        }
+        val text = if (always) "$name is now $to" else if (shop == null) "Now $to" else "Only this one is now $to"
+        return Change(text + counting(tx), tx.id, {
             if (shop != null) _settings.value = settings.value.withShopRule(shop, previous).also(::save)
-            restoreCategory(tx)
-        }
-        if (shop != null && everywhere ?: (categorizer.main(tx) == null)) {
-            _settings.value = settings.value.withShopRule(shop, category).also(::save)
-            edit(tx.copy(category = null))
-            return Change("$name is now $to", tx.id, undo)
-        }
-        edit(tx.copy(category = category))
-        val all = if (shop == null) null else fun() { ledger.value.txs.find { it.id == tx.id }?.let { changes.tryEmit(categorise(it, category, true)) } }
-        return Change(if (all == null) "Now $to" else "Only this one is now $to", tx.id, undo, all?.let { "All from $name" to it })
+            restoreCategory(tx, recounted)
+        })
+    }
+
+    /** Said about [old] when its new category has decided whether it counts. */
+    private fun counting(old: Tx) = when (txs.find { it.id == old.id }?.status) {
+        old.status -> ""
+        Status.COUNTED -> ", and counts"
+        else -> ", and does not count"
     }
 
     /** Puts [amount] of [tx] in [category]. Null if it is more than there is. */
     fun split(tx: Tx, category: String, amount: Long): Change? {
-        edit(tx.withPart(category, amount) ?: return null)
+        val new = tx.withPart(category, amount) ?: return null
+        val recounted = following(tx.id) { put(new) }
         val to = Categorizer(settings.value, ledger.value)[category]!!.name
-        return Change("${money(amount, ore = true)} is now $to", tx.id, { restoreCategory(tx) })
+        return Change("${money(amount, ore = true)} is now $to" + counting(tx).replace("and", "and the payment"), tx.id, { restoreCategory(tx, recounted) })
     }
 
     private var answer: Answer? = null
@@ -373,11 +403,18 @@ class Repo(private val context: Context) {
         return Latest(tx, recent?.problem ?: "$name ${money(tx.amount, ore = true)} · $category", done = false, canUndo = false)
     }
 
-    private fun restoreCategory(old: Tx) {
-        txs.find { it.id == old.id }?.let { edit(it.copy(category = old.category, parts = old.parts).withValidParts()) }
+    /** Also lets those that were [recounted] with it count as before. */
+    private fun restoreCategory(old: Tx, recounted: List<Tx>) {
+        recounted.forEach { was -> txs.find { it.id == was.id }?.let { db.update(it.copy(status = was.status, askLink = was.askLink)) } }
+        _ledger.value = Ledger(db.all())
+        txs.find { it.id == old.id }?.let { put(it.copy(category = old.category, parts = old.parts).withValidParts()) }
     }
 
     fun edit(tx: Tx) {
+        following(tx.id) { put(tx) }
+    }
+
+    private fun put(tx: Tx) {
         db.update(tx)
         reload()
     }
@@ -406,8 +443,7 @@ private class Answer(val tx: Long, val time: Long, val change: Change?, val prob
 private const val LATEST_MS = 12 * 3_600_000L
 private const val ANSWER_MS = 5 * 60_000L
 
-/** [more] is what else can be done, and what to call it. */
-class Change(val text: String, val tx: Long, val undo: () -> Unit, val more: Pair<String, () -> Unit>? = null)
+class Change(val text: String, val tx: Long, val undo: () -> Unit)
 
 private const val PLANS = 4
 private const val NOTES_KEPT = 200

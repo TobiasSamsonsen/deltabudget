@@ -107,7 +107,7 @@ class SpendingTest {
         assertEquals(mapOf<String?, Long>("groceries" to 500), totals(split, settings = merged))
         assertEquals(mapOf<String?, Long>("groceries" to 100), totals(buy(1, "Vinmonopolet", 100), settings = merged))
         assertEquals(mapOf<String?, Long>(null to 200, "groceries" to 300), totals(split, settings = base.withoutCategory("alcohol", null)))
-        assertEquals(10, merged.categories.size)
+        assertEquals(DEFAULT_CATEGORIES.size - 2, merged.categories.size)
     }
 
     @Test fun usualIsUpToTheSameDay() {

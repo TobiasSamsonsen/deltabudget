@@ -45,6 +45,7 @@ import app.deltabudget.paybacksFor
 import app.deltabudget.payingBack
 import app.deltabudget.purchases
 import app.deltabudget.repo
+import app.deltabudget.shownCategories
 import app.deltabudget.startMillis
 import app.deltabudget.together
 import java.time.LocalDate
@@ -53,7 +54,7 @@ import java.time.ZoneId
 /** One payment: what the notification said, and whether it counts. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onClose: () -> Unit) {
+fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onOpen: (Tx) -> Unit, onClose: () -> Unit) {
     val repo = LocalContext.current.repo
     var addingRule by rememberSaveable { mutableStateOf(false) }
     var choosing by rememberSaveable { mutableStateOf(false) }
@@ -76,7 +77,7 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onClose
     }
     Sheet(onClose) {
         SheetTop(
-            tx.name, (if (tx.incoming) "+" else "") + money(tx.amount, ore = true),
+            categories.name(tx), (if (tx.incoming) "+" else "") + money(tx.amount, ore = true),
             // One without a notification has a day, but no time.
             tx.time.date().title() + (if (tx.isPlanned) "" else " at ${tx.time.clock()}") + " · ${tx.sourceName}",
         )
@@ -97,6 +98,10 @@ fun TxSheet(tx: Tx, ledger: Ledger, now: Long, onCategory: (Tx) -> Unit, onClose
             }
             if (tx.incoming && (tx.status == Status.COUNTED || tx.status == Status.EXCLUDED)) PaysBack(tx, ledger) { choosing = true }
             if (Ledger.isPurchase(tx)) Sharing(tx, ledger) { choosing = true }
+        }
+        val reports = ledger.reports(tx)
+        if (reports.isNotEmpty()) Group("Also reported by") {
+            reports.forEach { r -> GroupRow(r.sourceName, "${r.name} · ${r.time.clock()} · Counted only once", R.drawable.ic_notifications) { onOpen(r) } }
         }
         Group {
             if (repeats != null) GroupRow(
@@ -284,7 +289,7 @@ private fun explain(tx: Tx) = when (tx.status) {
     Status.DUPLICATE if tx.isPlanned -> "Off because there was a notification about it"
     Status.DUPLICATE -> "Off because another app reported the same payment"
     Status.EXCLUDED if tx.askLink -> "Off because it does not pay back a purchase"
-    Status.EXCLUDED -> "Off because of a rule, the income settings or your own choice"
+    Status.EXCLUDED -> "Off because of a rule, its category, the income settings or your own choice"
     else -> null
 }
 
@@ -331,6 +336,7 @@ fun AddDialog(now: Long, gap: Gap? = null, old: Tx? = null, onClose: () -> Unit)
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     val categorizer = LocalCategorizing.current.of
     var choosing by remember { mutableStateOf(false) }
+    var all by remember { mutableStateOf(false) }
     var count by rememberSaveable { mutableStateOf(categorizer.settings.countGifts) }
     val parsed = parseMoney(amount)?.takeIf { it > 0 }
     fun save() {
@@ -360,9 +366,12 @@ fun AddDialog(now: Long, gap: Gap? = null, old: Tx? = null, onClose: () -> Unit)
             val found = categorizer[category] ?: categorizer[categorizer.current(Shops.category(payee, categorizer.learned))]
             OutlinedButton({ choosing = true }, Modifier.fillMaxWidth()) { Text(found?.let { "${it.emoji} ${it.name}" } ?: "Choose a category") }
             DropdownMenu(choosing, { choosing = false }) {
-                categorizer.settings.categories.forEach { c ->
+                val categories = categorizer.settings.categories
+                val first = categorizer.settings.shownCategories(found?.id)
+                (if (all) first + (categories - first.toSet()) else first).forEach { c ->
                     DropdownMenuItem({ Text("${c.emoji} ${c.name}") }, { category = c.id; choosing = false })
                 }
+                if (!all && first.size < categories.size) DropdownMenuItem({ Text("More") }, { all = true })
             }
         }
     }

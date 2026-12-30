@@ -29,6 +29,11 @@ class Ledger(val txs: List<Tx>) {
         }
     }
 
+    private val reports = txs.filter { it.status == Status.DUPLICATE && !it.isPlanned }.groupBy { it.duplicateOf }
+
+    /** What other apps have told about the same payment. */
+    fun reports(tx: Tx): List<Tx> = reports[tx.id].orEmpty()
+
     /** Everything that affects the budget. Paybacks do it through what they pay back; see [cost]. */
     val counted = txs.filter { counts(it) && purchasesOf(it).isEmpty() }
 
@@ -55,15 +60,13 @@ class Ledger(val txs: List<Tx>) {
     fun received(purchase: Tx): List<Tx> = received[purchase.id].orEmpty()
 
     /**
-     * Whether [tx] is shown as part of a purchase and not by itself: money that pays it back, and another
-     * app's report of that money.
+     * Whether [tx] is shown as part of another payment and not by itself: money that pays back a purchase, and
+     * another app's report of the same payment.
      */
-    fun isMerged(tx: Tx): Boolean {
-        // One that the app added itself, until the notification came.
-        if (tx.isPlanned && tx.status == Status.DUPLICATE) return true
-        val payback = if (tx.status == Status.DUPLICATE) byId[tx.duplicateOf] else tx
-        return payback != null && payback.status == Status.COUNTED && purchasesOf(payback).isNotEmpty()
-    }
+    fun isMerged(tx: Tx): Boolean =
+        // One that the app added itself is a duplicate from when the notification came.
+        if (tx.status == Status.DUPLICATE) tx.isPlanned || tx.duplicateOf in byId
+        else tx.status == Status.COUNTED && purchasesOf(tx).isNotEmpty()
 
     /** What the purchase cost after what others have paid back. */
     fun cost(purchase: Tx) = purchase.amount - received(purchase).sumOf { share(it, purchase) }
@@ -111,6 +114,9 @@ private enum class Fit(val days: Int) {
 
     /** Close to a share, or a round sum that could be one by chance. */
     POSSIBLE(7),
+
+    /** Others have paid for it, or still owe for it, but not this much. People do not always have the same. */
+    UNEQUAL(14),
 }
 
 private fun fit(tx: Tx, purchase: Tx, ledger: Ledger): Fit? {
@@ -131,6 +137,7 @@ private fun fit(tx: Tx, purchase: Tx, ledger: Ledger): Fit? {
         // To the nearest krone or up. A round sum such as 150 kr could be for anything.
         v % 100 == 0L && v % 1000 != 0L && v - p in -50..99 -> Fit.ROUNDED
         (1..4).any { near(p / it, rounding) } -> Fit.POSSIBLE
+        if (purchase.shares > 1) ledger.owed(purchase) > 0 else ledger.received(purchase).any { !Parser.isRefund(it.text) } -> Fit.UNEQUAL
         else -> null
     }
 }
@@ -145,7 +152,7 @@ fun match(tx: Tx, ledger: Ledger): Match {
         .mapNotNull { p -> fit(tx, p, ledger)?.takeIf { tx.time - p.time <= it.days * DAY_MS }?.let { p to it } }
         .sortedWith(compareBy({ it.second }, { -it.first.time }))
     val best = fits.firstOrNull()?.second
-    val clear = if (best == null || best == Fit.POSSIBLE) null else fits.filter { it.second == best }.singleOrNull()
+    val clear = if (best == null || best >= Fit.POSSIBLE) null else fits.filter { it.second == best }.singleOrNull()
     return Match(clear?.first, fits.map { it.first })
 }
 
@@ -214,8 +221,9 @@ fun paybacksFor(purchase: Tx, ledger: Ledger): List<Tx> = ledger.txs
         compareBy<Tx> { tx ->
             when {
                 purchase.id in tx.purchases -> 0
-                tx.linkedTo == null && match(tx, ledger).candidates.any { it.id == purchase.id } -> 1
-                else -> 2
+                tx.linkedTo != null || match(tx, ledger).candidates.none { it.id == purchase.id } -> 3
+                fit(tx, purchase, ledger) == Fit.UNEQUAL -> 2
+                else -> 1
             }
         }.thenByDescending { it.time },
     )

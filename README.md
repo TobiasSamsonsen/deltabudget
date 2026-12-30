@@ -14,10 +14,11 @@ behind your budget you are, in a permanent notification and a widget.
   for, and suggests two or three that come to the same together.
 - Paybacks are shown as part of the purchase, which counts, also in its category, as what you paid yourself.
 - Mark a purchase as shared to see what you are still owed.
-- Every payment gets a category by its shop. Several hundred Norwegian shops and chains are known; choose for one
-  that is not, and all payments to it follow.
+- Every payment gets a category by its shop. Several hundred Norwegian shops and chains are known. Change it for only
+  one payment, or always for that shop or person.
 - The Spending tab shows what each month went to, compared with your usual month, with a limit per category if
-  you want one. Categories can be renamed, added and merged.
+  you want one. Categories can be renamed, added and merged, and those you seldom use kept behind “More”.
+- Choose for each category whether what you pay in it counts, and whether what you receive in it does.
 - Split a payment by typing the part that was for something else (45+39,90) and tapping its category. The rest
   stays. This also works from the notification, without opening the app.
 - Recurring payments: what subscriptions and bills cost, when they come, what is still to come this month and what
@@ -42,7 +43,7 @@ behind your budget you are, in a permanent notification and a widget.
 - Search, totals per shop, backup to a file and export to a spreadsheet.
 - Exclude single payments, or always exclude by name or exact amount (rent). All rules, for reading, ignoring and
   excluding, are in one list.
-- A payment reported by both the bank and Vipps within 10 minutes is counted once.
+- A payment reported by both the bank and Vipps within 10 minutes is counted and shown once. Open it to see the other report.
 - Works with any app that posts payments: tap the amount and the name in a notification, and choose words that
   tell paid from received. New ones like it are then read the same way. Bulder, Vipps and Google Wallet have
   presets.
@@ -97,6 +98,7 @@ as `key.b64` and `cert.b64`. Then run this, giving the password of the entry whe
 | `Budget.kt` | The budget calculation |
 | `Ledger.kt` | Paybacks, sharing, search and totals per shop |
 | `Categories.kt` | The categories, and which shops belong in them |
+| `Counting.kt` | Whether payments count, going by their categories |
 | `Spending.kt` | What the money went to, splitting and comparing |
 | `Recurring.kt` | Rent, bills and subscriptions: when they come and which payments are theirs |
 | `SetAside.kt` | Makes room for them in the budget |

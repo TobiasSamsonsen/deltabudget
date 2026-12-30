@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -130,10 +131,7 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(repo) {
         repo.changes.collectLatest {
-            val more = it.more
-            if (snackbar.showSnackbar(it.text, more?.first ?: "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
-                (more?.second ?: it.undo)()
-            }
+            if (snackbar.showSnackbar(it.text, "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) it.undo()
         }
     }
     val categorizing = remember(settings, ledger) { Categorizing(Categorizer(settings, ledger)) { categorising = it.id } }
@@ -251,7 +249,7 @@ private fun Root(asked: Long?, onAsked: () -> Unit) {
 
     CompositionLocalProvider(LocalCategorizing provides categorizing) {
 
-        ledger.txs.find { it.id == openTx }?.let { TxSheet(it, ledger, now, { tx -> openTx = null; categorising = tx.id }) { openTx = null } }
+        ledger.txs.find { it.id == openTx }?.let { key(it.id) { TxSheet(it, ledger, now, { tx -> openTx = null; categorising = tx.id }, { tx -> openTx = tx.id }) { openTx = null } } }
         ledger.txs.find { it.id == categorising }?.let { CategorySheet(it, categorizing.of) { categorising = null } }
         gaps.find { it.id == fillGap }?.let { AddDialog(now, it) { fillGap = null } }
         if (choosingGraph) GraphDialog(settings) { choosingGraph = false }

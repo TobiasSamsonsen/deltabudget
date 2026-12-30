@@ -57,10 +57,13 @@ import app.deltabudget.Unsorted
 import app.deltabudget.money
 import app.deltabudget.parseMoney
 import app.deltabudget.parseSum
+import app.deltabudget.recounted
 import app.deltabudget.repo
+import app.deltabudget.shownCategories
 import app.deltabudget.withCategory
 import app.deltabudget.withShopRule
 import app.deltabudget.withoutCategory
+import java.time.LocalDate
 import java.time.YearMonth
 
 const val UNKNOWN = "❔"
@@ -87,7 +90,7 @@ fun Categorizer.describe(tx: Tx): String {
 
 /**
  * Chooses the category of a payment with one tap. With an amount typed first, the tap moves only that much, so
- * that splitting is the same thing and not a task of its own.
+ * that splitting is the same thing and not a task of its own. What is split out is never for other payments.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,6 +102,13 @@ fun CategorySheet(tx: Tx, categorizer: Categorizer, onClose: () -> Unit) {
     val amount = parseSum(input.text)
     val fits = amount != null && amount <= left
     val main = categorizer.main(tx)
+    val hasShop = !tx.incoming && categorizer.shop(tx) != null
+    // A shop that is not known yet is most likely to be the same the next time as well.
+    var always by rememberSaveable { mutableStateOf(main == null) }
+    var all by rememberSaveable { mutableStateOf(false) }
+    var choosingShown by rememberSaveable { mutableStateOf(false) }
+    val categories = categorizer.settings.categories
+    val first = categorizer.settings.shownCategories(main)
     Sheet(onClose) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
             Text(categorizer.name(tx), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -142,20 +152,25 @@ fun CategorySheet(tx: Tx, categorizer: Categorizer, onClose: () -> Unit) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             )
         }
+        if (hasShop && !typed) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Segments(listOf("Only this one", "Always"), if (always) 1 else 0) { always = it == 1 }
+            Hint(if (always) "For all payments to ${categorizer.name(tx)}, also new ones" else "Other payments to ${categorizer.name(tx)} stay as they are")
+        }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 if (typed && fits) "${money(amount!!, ore = true)} was for" else if (tx.parts.isEmpty()) "It was for" else "The other ${money(left, ore = true)} was for",
                 style = MaterialTheme.typography.titleMedium,
             )
-            // Always in the same order, so that the hand learns where they are.
-            categorizer.settings.categories.chunked(3).forEach { row ->
+            // Always in the same order, so that the hand learns where they are. The rest come after, so that none of them move.
+            (if (all) first + (categories - first.toSet()) else first).chunked(3).forEach { row ->
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
                     row.forEach { category ->
                         Tile(category, category.id == main && !typed, !typed || fits, Modifier.weight(1f)) {
                             val change = when {
                                 typed -> repo.split(tx, category.id, amount!!)
-                                category.id == main -> null
-                                else -> repo.categorise(tx, category.id)
+                                // It can be so for this one already, but not for the others.
+                                category.id == main && !(hasShop && always && categorizer.automatic(tx) != main) -> null
+                                else -> repo.categorise(tx, category.id, hasShop && always)
                             }
                             change?.let(repo.changes::tryEmit)
                             onClose()
@@ -164,6 +179,21 @@ fun CategorySheet(tx: Tx, categorizer: Categorizer, onClose: () -> Unit) {
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+            if (!all && first.size < categories.size) TextButton({ all = true }) { Text("More") }
+            else TextButton({ choosingShown = true }) { Text("Choose which to show") }
+        }
+    }
+    if (choosingShown) ShownCategories(categorizer.settings) { choosingShown = false }
+}
+
+/** Those the user does not use are kept out of the way, but can still be reached. */
+@Composable
+private fun ShownCategories(settings: Settings, onClose: () -> Unit) {
+    val repo = LocalContext.current.repo
+    ListPopup("Choose which to show", onClose, "Done", "The others are behind “More” when you choose a category.") {
+        items(settings.categories.size, { settings.categories[it].id }) {
+            val c = settings.categories[it]
+            CheckRow("${c.emoji} ${c.name}", null, !c.hidden) { on -> repo.update { s -> s.withCategory(c.copy(hidden = !on)) } }
         }
     }
 }
@@ -248,16 +278,27 @@ fun CategoriesScreen(settings: Settings, month: YearMonth, modifier: Modifier) {
     val categorizer = LocalCategorizing.current.of
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var forgetting by remember { mutableStateOf<ShopRule?>(null) }
+    var choosingShown by rememberSaveable { mutableStateOf(false) }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         group {
             rows(settings.categories.size, { "c${settings.categories[it].id}" }) {
                 val c = settings.categories[it]
-                GroupRow(c.name, c.limitFor(month)?.let { limit -> "At most ${money(limit)} a month" }, emoji = c.emoji) { editing = c.id }
+                val text = listOfNotNull(
+                    c.limitFor(month)?.let { limit -> "At most ${money(limit)} a month" }, if (c.countPaid) null else "Paid does not count",
+                    if (c.countReceived == true) "Received counts" else null, if (c.hidden) "Behind “More”" else null,
+                )
+                GroupRow(c.name, text.joinToString(" · ").ifEmpty { null }, emoji = c.emoji) { editing = c.id }
             }
             row("add") { AddRow("Add a category") { editing = "" } }
         }
+        group {
+            row("shown") {
+                val shown = settings.categories.count { !it.hidden }
+                GroupRow("Choose which to show", if (shown == settings.categories.size) "All of them" else "$shown of ${settings.categories.size}", R.drawable.ic_label) { choosingShown = true }
+            }
+        }
         val rules = settings.shopRules.sortedBy { it.shop }
-        if (rules.isEmpty()) item("shops") { Heading("Shops you have placed", "Change the category of a payment, and its shop is remembered here.") }
+        if (rules.isEmpty()) item("shops") { Heading("Shops you have placed", "Choose “Always” when you change the category of a payment, and its shop is remembered here.") }
         group("Shops you have placed", "Other shops are recognised by name.") {
             rows(rules.size, { "s${rules[it].shop}" }) {
                 val rule = rules[it]
@@ -266,11 +307,12 @@ fun CategoriesScreen(settings: Settings, month: YearMonth, modifier: Modifier) {
             }
         }
     }
+    if (choosingShown) ShownCategories(settings) { choosingShown = false }
     editing?.let { id -> CategoryDialog(settings.categories.find { it.id == id }, settings, month) { editing = null } }
     forgetting?.let { rule ->
         ConfirmRemove(
             "Remove ${rule.title()}?", "Its payments go back to the category the app finds by itself, if any.",
-            { repo.update { it.withShopRule(rule.shop, null) } },
+            { repo.updateCategories { it.withShopRule(rule.shop, null) } },
         ) { forgetting = null }
     }
 }
@@ -285,16 +327,21 @@ private fun CategoryDialog(old: Category?, settings: Settings, month: YearMonth,
     var limit by rememberSaveable { mutableStateOf(old?.limitFor(month)?.let(::plainMoney).orEmpty()) }
     var removing by rememberSaveable { mutableStateOf(false) }
     val amount = parseMoney(limit)
+    val receivedBefore = old?.countReceived ?: (settings.countGifts && settings.countOtherIncome)
+    var paid by rememberSaveable { mutableStateOf(old?.countPaid ?: true) }
+    var received by rememberSaveable { mutableStateOf(receivedBefore) }
     val taken = settings.categories.any { it.id != old?.id && it.name.equals(name.trim(), ignoreCase = true) }
     if (removing && old != null) {
         RemoveCategory(old, settings, onClose)
         return
     }
+    // Until it is chosen, what is received goes by the settings.
+    fun Category.counting() = copy(countPaid = paid, countReceived = if (received == receivedBefore) countReceived else received)
     fun save() {
         val base = old ?: Category("c${System.currentTimeMillis()}", "", "")
-        val changed = base.copy(name = name.trim(), emoji = emoji.trim().ifEmpty { "🏷️" })
+        val changed = base.copy(name = name.trim(), emoji = emoji.trim().ifEmpty { "🏷️" }).counting()
         val limited = if (amount == changed.limitFor(month) || amount == 0L && changed.limitFor(month) == null) changed else changed.withLimit(month, amount)
-        repo.update { it.withCategory(limited) }
+        repo.updateCategories { it.withCategory(limited) }
         onClose()
     }
     Popup(
@@ -304,6 +351,14 @@ private fun CategoryDialog(old: Category?, settings: Settings, month: YearMonth,
         TextBox(name, { name = it }, "Name", isError = taken, hint = if (taken) "There is already one with this name" else null)
         TextBox(emoji, { emoji = it.take(12) }, "Emoji", placeholder = "🏷️")
         MoneyField(limit, { limit = it }, "Limit per month (optional)", isError = limit.isNotBlank() && amount == null)
+        SwitchRow("Count what you pay", if (paid) "Payments in it are part of the budget" else "Payments in it are recorded, but do not count", paid) { paid = it }
+        SwitchRow("Count what you receive", if (received) "Money received in it is added to what is left to spend" else "Only what pays back a purchase counts", received) { received = it }
+        if (old != null && old.counting() != old) {
+            Text("This is for payments from this month on. You can still choose otherwise for one of them.")
+            val ledger = LocalCategorizing.current.of.ledger
+            val new = settings.withCategory(old.counting())
+            LeftNow(settings, new, ledger, remember(settings, ledger, paid, received) { ledger.recounted(settings, new, LocalDate.now()) })
+        }
         if (old != null && settings.categories.size > 1) TextButton({ removing = true }) { Text("Remove the category") }
     }
 }
@@ -313,7 +368,7 @@ private fun CategoryDialog(old: Category?, settings: Settings, month: YearMonth,
 private fun RemoveCategory(old: Category, settings: Settings, onClose: () -> Unit) {
     val repo = LocalContext.current.repo
     fun move(into: String?) {
-        repo.update { it.withoutCategory(old.id, into) }
+        repo.updateCategories { it.withoutCategory(old.id, into) }
         onClose()
     }
     val others = settings.categories - old

@@ -53,6 +53,7 @@ directly. If a part lacks something, extend the part.
 - A setting shows what it is set to. What it means is explained where it is changed.
 - The Budget page asks one question at a time, those that decide whether the numbers are right first. How many are left is said below.
 - Payments are under their day, except where few days have more than one, as in a category. Then the row says the day.
+- What the user has chosen not to see among choices is behind “More”. It comes after the others, so that none of them move.
 - Tap a row or card to open what it is about. The whole of it can be tapped, not only its text.
 - What one is about opens as a sheet. What is only one question opens as a pop-up. What has a list of its own opens as a
   page.
@@ -115,13 +116,16 @@ directly. If a part lacks something, extend the part.
 - Money received counts only as far as it pays back a purchase that counts. All else is left out until the user says
   otherwise, whichever app told of it. What is left to spend never grows by surprise.
 - What is left out is told of (`unexplainedGifts`), except for salary and income without a name.
+- A category can say that what is paid in it does not count, or that what is received in it does (`Categorizer.counts`).
+  Exclusions go before that, and what the user says about one payment goes before both.
+- What two apps have told about is one payment in every list. The other report is in its sheet (`Ledger.reports`).
 - One payment can pay back several purchases (`Tx.purchases`). What is left over does not count until it has a purchase.
 - What a shop reserved and let go is a refund, so the purchase costs nothing. A new bill is no payment.
 - All pages use `Ledger.net` or `Ledger.cost`, and `Bills.time` for when, so that they add up to the same.
 
 ## Names
 
-- A payment is shown by `Tx.name`, which leaves out who took the payment: “Vipps*Kari Nordmann” is Kari Nordmann. `payee` is
+- A payment is shown by `Categorizer.name`, which can be from another app’s report of it, or `Tx.name`, which leaves out who took the payment: “Vipps*Kari Nordmann” is Kari Nordmann. `payee` is
   only for rules and for telling shops apart.
 - Nothing is said twice. A notification is shown when it says more than the name and the amount.
 

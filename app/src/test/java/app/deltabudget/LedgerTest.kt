@@ -83,6 +83,28 @@ class LedgerTest {
         assertEquals(0L, all.owed(dinner))
     }
 
+    @Test fun notEveryoneOwesTheSame() {
+        val pizza = purchase(1, 60000, at(11, 19))
+        val other = purchase(2, 7777, at(11, 20, 9))
+        val ola = vipps(3, 20500, at(11, 19, 15), 1)
+        // Suggested, but not taken for granted, whether or not it is marked as shared
+        for (p in listOf(pizza, pizza.copy(shares = 3))) for (amount in listOf(15000L, 18000L, 19300L, 22000L)) {
+            assertNull(clear(amount, p, other, ola))
+            assertEquals(listOf(1L), candidates(amount, p, other, ola))
+            val asked = received(vipps(99, amount, now), Ledger(listOf(p, other, ola)), false)
+            assertTrue(asked.askLink && asked.status == Status.EXCLUDED)
+            val l = Ledger(listOf(p, other, ola)).let { Ledger(it.txs + it.paying(asked, p).copy(askLink = false, status = Status.COUNTED)) }
+            assertEquals(60000L - 20500 - amount, l.cost(p))
+        }
+        // The same as the first one paid, or what is left of an equal share, is clear
+        assertEquals(1L, clear(20500, pizza, other, ola))
+        assertEquals(1L, clear(19500, pizza.copy(shares = 3), other, ola))
+        // Not when nobody else has paid, all have, or it was a refund
+        assertEquals(emptyList<Long>(), candidates(18000, pizza, other))
+        assertEquals(emptyList<Long>(), candidates(18000, pizza.copy(shares = 3), other, ola, vipps(4, 20000, at(11, 19, 16), 1)))
+        assertEquals(emptyList<Long>(), candidates(18000, pizza, other, ola.copy(text = "Refusjon fra Shop1")))
+    }
+
     @Test fun moneyBackFollowsThePurchase() {
         val settings = Settings(budgets = mapOf("2026-10" to 3_100_000L), startDay = LocalDate.of(2026, 10, 1).toEpochDay(), carryOver = false)
         val oct = YearMonth.of(2026, 10)
@@ -166,10 +188,23 @@ class LedgerTest {
         val bank = vipps(3, 20000, at(11, 2)).copy(source = BULDER, status = Status.DUPLICATE, duplicateOf = 2)
         val gift = vipps(4, 5000, at(11, 3))
         val l = Ledger(listOf(dinner, back, bank, gift, bank.copy(id = 5, duplicateOf = 4)))
-        assertEquals(listOf(2L, 3L), l.txs.filter(l::isMerged).map { it.id })
-        // On its own again when unlinked, or when the purchase is gone
-        assertEquals(0, Ledger(listOf(dinner, back.copy(linkedTo = null), bank)).run { txs.count(::isMerged) })
-        assertEquals(0, Ledger(listOf(dinner.copy(status = Status.IGNORED), back, bank)).run { txs.count(::isMerged) })
+        assertEquals(listOf(2L, 3L, 5L), l.txs.filter(l::isMerged).map { it.id })
+        // On its own again when unlinked, or when the purchase is gone. The other report of it is still not
+        assertEquals(listOf(3L), Ledger(listOf(dinner, back.copy(linkedTo = null), bank)).run { txs.filter(::isMerged).map { it.id } })
+        assertEquals(listOf(3L), Ledger(listOf(dinner.copy(status = Status.IGNORED), back, bank)).run { txs.filter(::isMerged).map { it.id } })
+    }
+
+    @Test fun duplicatesAreShownWithTheOriginal() {
+        val shop = purchase(1, 6280, at(11, 5), payee = "EXTRA BRYGGEN")
+        val vipps = purchase(2, 6280, at(11, 5, 12, 1), Status.DUPLICATE, payee = "Extra Bryggen").copy(source = VIPPS, duplicateOf = 1)
+        val l = Ledger(listOf(shop, vipps))
+        assertEquals(listOf(1L), l.txs.filterNot(l::isMerged).map { it.id })
+        assertEquals(listOf(vipps), l.reports(shop))
+        // On its own when the user says it is another payment, or when there is no original
+        val own = Ledger(listOf(shop, vipps.copy(status = Status.COUNTED)))
+        assertEquals(0, own.txs.count(own::isMerged))
+        assertEquals(emptyList<Tx>(), own.reports(shop))
+        assertEquals(false, Ledger(listOf(vipps)).isMerged(vipps))
     }
 
     @Test fun carriesOver() {

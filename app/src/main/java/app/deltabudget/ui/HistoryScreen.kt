@@ -70,7 +70,7 @@ fun HistoryScreen(
     val scale = results.maxOf { maxOf(abs(it.result), it.perDay * BAR_DAYS) }
     val words = query.trim()
     val found = remember(words, ledger) {
-        ledger.txs.filter { it.status != Status.IGNORED && !(it.isPlanned && it.status == Status.DUPLICATE) && it.mentions(words) }
+        ledger.txs.filter { it.status != Status.IGNORED && !(it.status == Status.DUPLICATE && ledger.isMerged(it)) && (listOf(it) + ledger.reports(it)).any { tx -> tx.mentions(words) } }
     }
     LazyColumn(modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item("search") {
@@ -220,12 +220,12 @@ private fun CorrectDialog(settings: Settings, ledger: Ledger, now: Long, month: 
 
 private const val SHOWN = 3
 
-/** What changing [old] to [new] does to what there is to spend right now. Earlier months are carried over to it. */
+/** What changing [old] to [new], and the payments to [then], does to what there is to spend right now. Earlier months are carried over to it. */
 @Composable
-internal fun LeftNow(old: Settings, new: Settings, ledger: Ledger) {
+internal fun LeftNow(old: Settings, new: Settings, ledger: Ledger, then: Ledger = ledger) {
     val now = remember { System.currentTimeMillis() }
     val before = remember(old, ledger) { snapshot(old, ledger, now).delta }
-    val after = remember(new, ledger) { snapshot(new, ledger, now).delta }
+    val after = remember(new, then) { snapshot(new, then, now).delta }
     if (before != after) Text("What is left to spend right now goes from ${money(before, sign = true)} to ${money(after, sign = true)}.")
 }
 

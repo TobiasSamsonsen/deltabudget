@@ -125,5 +125,6 @@ internal fun Due.inside() = if (last?.status == Status.EXCLUDED) of.copy(outside
 /** The exclusions that apply to [due]. */
 fun Settings.keptOutBy(due: Due): List<Rule> = rules.filter { it.matches(due.last ?: unseen(due.of)) }
 
-/** Whether there is a budget to take [due] into. */
-fun Settings.canInclude(due: Due, month: YearMonth) = setAside && !due.counts && !due.isLost && budgetFor(month) > 0
+/** Whether there is a budget to take [due] into. One in a category that does not count stays out for as long as that is so. */
+fun Settings.canInclude(due: Due, month: YearMonth) = setAside && !due.counts && !due.isLost && budgetFor(month) > 0 &&
+    Categorizer(this, Ledger(due.payments)).counts(due.last ?: unseen(due.of)) != false

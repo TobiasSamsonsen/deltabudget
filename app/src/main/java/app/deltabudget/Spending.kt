@@ -14,7 +14,7 @@ data class Share(val category: String?, val amount: Long)
  * Says which categories payments belong in. Only the user's own choices are stored; the rest is worked out
  * here, so that a correction also applies to everything before it.
  */
-class Categorizer(val settings: Settings, private val ledger: Ledger) {
+class Categorizer(val settings: Settings, val ledger: Ledger) {
     private val byId = settings.categories.associateBy { it.id }
     val learned = settings.shopRules.associate { it.shop to it.category }
     private val copies = ledger.txs.filter { it.duplicateOf != null && !it.isPlanned }.groupBy { it.duplicateOf }
@@ -72,11 +72,11 @@ class Categorizer(val settings: Settings, private val ledger: Ledger) {
 
     private val purchases by lazy { ledger.txs.filter(Ledger::isPurchase) }
 
-    /** Every category, the likely ones for a shop that is not known first. */
+    /** The categories that are shown, the likely ones for a shop that is not known first. */
     val likely: List<Category> by lazy {
         val own = purchases.filter { it.category != null || shop(it).let { s -> s != null && s in learned } }.groupingBy(::main).eachCount()
         val all = purchases.groupingBy(::main).eachCount()
-        settings.categories.sortedWith(compareBy({ -(own[it.id] ?: 0) }, { -(all[it.id] ?: 0) }))
+        settings.shownCategories().sortedWith(compareBy({ -(own[it.id] ?: 0) }, { -(all[it.id] ?: 0) }))
     }
 
     /** What the user would most likely split out of [tx]: as before in this shop, or else in others. */
@@ -85,8 +85,8 @@ class Categorizer(val settings: Settings, private val ledger: Ledger) {
         fun usual(txs: List<Tx>) = txs.flatMap { it.parts }.mapNotNull { current(it.category) }.filter { it != main(tx) }
             .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
         val split = purchases.filter { it.parts.isNotEmpty() }
-        val id = usual(split.filter { shop != null && shop(it) == shop }) ?: usual(split) ?: current("alcohol")?.takeIf { it != main(tx) }
-        return this[id] ?: settings.categories.firstOrNull { it.id != main(tx) }
+        val id = usual(split.filter { shop != null && shop(it) == shop }) ?: usual(split) ?: current("alcohol")?.takeIf { it != main(tx) && this[it]?.hidden != true }
+        return this[id] ?: settings.shownCategories().firstOrNull { it.id != main(tx) }
     }
 
     /** Purchases without a category, together per shop, the most expensive first. */

@@ -5,7 +5,15 @@ import java.time.YearMonth
 
 /** [limits] are in øre from the given month ("2026-12") onwards, so that old months keep theirs. 0 is none. */
 @Serializable
-data class Category(val id: String, val name: String, val emoji: String, val limits: Map<String, Long> = emptyMap()) {
+data class Category(
+    val id: String, val name: String, val emoji: String, val limits: Map<String, Long> = emptyMap(),
+    /** Seldom used, so it is not among those to choose from until the user asks for more. */
+    val hidden: Boolean = false,
+    /** Whether what is paid in it counts; see [counts]. */
+    val countPaid: Boolean = true,
+    /** Whether what is received in it counts when it does not pay back a purchase. Null to go by the settings. */
+    val countReceived: Boolean? = null,
+) {
     fun limitFor(month: YearMonth): Long? =
         limits.filterKeys { it <= month.toString() }.maxByOrNull { it.key }?.value?.takeIf { it > 0 }
 
@@ -33,11 +41,33 @@ val DEFAULT_CATEGORIES = listOf(
     Category("fun", "Fun", "🎬"),
     Category("travel", "Travel", "✈️"),
     Category("gifts", "Gifts", "🎁"),
+    // Not for everyone, so they start behind "More".
+    Category("gambling", "Gambling", "🎰", hidden = true),
+    Category("savings", "Savings", "🐷", hidden = true),
+    Category("education", "Education", "🎓", hidden = true),
+    Category("children", "Children", "🧸", hidden = true),
+    Category("pets", "Pets", "🐾", hidden = true),
+    Category("hobbies", "Hobbies", "🎨", hidden = true),
 )
+
+/**
+ * Adds, once, the categories that have come with the app since these settings were made. Not those the user has removed.
+ * If they have made one with the same name, that is used for the shops in it.
+ */
+fun Settings.withNewCategories(): Settings {
+    if (hasNewCategories) return this
+    val new = DEFAULT_CATEGORIES.filter { d -> d.hidden && categories.none { it.id == d.id } && d.id !in movedCategories }
+    val own = new.mapNotNull { d -> categories.find { it.name.trim().equals(d.name, ignoreCase = true) }?.let { d.id to it.id } }.toMap()
+    return copy(categories = categories + new.filter { it.id !in own }, movedCategories = movedCategories + own, hasNewCategories = true)
+}
 
 /** Removes [id]. What was in it goes to [into], or becomes uncategorised if that is null. */
 fun Settings.withoutCategory(id: String, into: String?) =
     copy(categories = categories.filter { it.id != id }, movedCategories = movedCategories + (id to into.orEmpty()))
+
+/** Those to choose from at first, and the one that is [chosen] already. All, if the user has hidden every one. */
+fun Settings.shownCategories(chosen: String? = null) =
+    if (categories.all { it.hidden }) categories else categories.filter { !it.hidden || it.id == chosen }
 
 fun Settings.withCategory(category: Category) = copy(
     categories = if (categories.any { it.id == category.id }) categories.map { if (it.id == category.id) category else it } else categories + category,
@@ -71,7 +101,7 @@ object Shops {
             dekk1, dekkmann, euromaster, biltema, thansen, naf, fjord1, norled, torghatten, boreal, nor way bussekspress, flixbus, bastø fosen""",
         "shopping" to """clas ohlson, elkjop, elkjop phonehouse, power, komplett, komplett no, netonnet, kjell company, kjell co, eplehuset, apple store,
             amazon, amazon mktp, amazon com, amazon de, ebay, temu, aliexpress, wish, finn no, finn, tise, normal, nille, europris, rusta, sostrene grene,
-            flying tiger, flying tiger copenhagen, tiger, dollarstore, proshop, multicom, dustin, teknikmagasinet, cdon, coolshop, panduro, ark, ark bokhandel,
+            flying tiger, flying tiger copenhagen, tiger, dollarstore, proshop, multicom, dustin, teknikmagasinet, cdon, coolshop, ark, ark bokhandel,
             norli, notabene, akademika, adlibris, outland, japan photo, fotovideo""",
         "clothes" to """h m, hm, h och m, hennes mauritz, zara, zalando, cubus, dressmann, bik bok, carlings, volt, lindex, kappahl, weekday, monki, cos,
             arket, other stories, gina tricot, vero moda, jack jones, only, uniqlo, boozt, asos, shein, about you, stormberg, xxl, xxl sport, sport 1, sport1,
@@ -93,7 +123,7 @@ object Shops {
             helsenorge, helfo, convene, oris dental, colosseum tannlege, specsavers, brilleland, interoptik, synsam, krogh optikk, extra optical, alliance optikk, c optikk,
             kicks, vita, the body shop, body shop, rituals, lyko, blivakker, cutters, adam og eva, nikita, sayso, lush, life, kinsarvik, gymgrossisten, proteinfabrikken, bodylab""",
         "fun" to """odeon, odeon kino, nordisk film kino, nfkino, nfk, filmweb, kinosor, ticketmaster, billettservice, eventim, tikkio, ticketco, hoopla, ebillett, tusenfryd,
-            dyreparken, hunderfossen, kongeparken, bowling 1, lucky bowl, leos lekeland, rush trampolinepark, hoppin, escape reality, norsk tipping, rikstoto, steam, steamgames, steam games, steampowered,
+            dyreparken, hunderfossen, kongeparken, bowling 1, lucky bowl, leos lekeland, rush trampolinepark, hoppin, escape reality, steam, steamgames, steam games, steampowered,
             playstation, xbox, epic games, blizzard, riot games, skistar, trysil, hemsedal, skimore, oslo vinterpark, munch, munchmuseet, nasjonalmuseet, operaen, den norske opera,
             nationaltheatret, det norske teatret, teknisk museum, oslo spektrum, unity arena, rockefeller, brettspill no, gamezone, spaceworld""",
         "travel" to """sas, sas scandinavian, scandinavian airlines, norwegian, norwegian air, norwegian air shuttle, wideroe, ryanair, wizz air, klm, lufthansa, british airways,
@@ -101,6 +131,13 @@ object Shops {
             thon hotels, thon hotel, thon, strawberry, nordic choice, radisson, radisson blu, clarion, comfort hotel, quality hotel, citybox, smarthotel, best western,
             color line, dfds, fjord line, stena line, hurtigruten, havila, dnt, den norske turistforening, interrail, gotogate, avinor""",
         "gifts" to "lekia, extra leker, ringo, sprell, br leker, amo toys, gavekort, supergavekort, gogift, kitchn, pandora, gullfunn, thune, david andersen, bjorklund, redd barna, unicef, rode kors, leger uten grenser, spleis",
+        "gambling" to """norsk tipping, rikstoto, betsson, unibet, nordicbet, betsafe, bet365, leovegas, mr green, coolbet, comeon, pokerstars, maria casino, casumo, expekt, bwin,
+            888casino, 888 casino, stake com""",
+        "savings" to "nordnet, firi, coinbase, binance, bitpanda, kraken com, etoro, trading 212",
+        "education" to "duolingo, coursera, udemy, skillshare, brilliant org, noroff",
+        "children" to "babyshop, jollyroom, barnas hus, reima, polarn o pyret",
+        "pets" to "musti, musti norge, vetzoo, zooplus, zoo 1, dyrekassen, anicura, evidensia, buddy dyrebutikk, agria",
+        "hobbies" to "panduro, panduro hobby, warhammer, games workshop, stoff og stil, strikkemekka, 4sound, evenstad musikk",
     )
 
     private val words = table(
@@ -109,13 +146,19 @@ object Shops {
             konditori, bistro, brasserie, gatekjokken, grill, kantine, kantina, tapas, thai, tacos, ramen, diner, bar, pub, gastropub, is og kaffe, spiseri""",
         "alcohol" to "bryggeri, vinbar, taxfree, liquor",
         "transport" to "taxi, parkering, parking, bensin, bomring, ferge, ferje, buss, bilverksted, bilvask, bilpleie, lading, dekk",
-        "shopping" to "bokhandel, elektronikk, leker, hobby, bruktbutikk, fretex",
+        "shopping" to "bokhandel, elektronikk, leker, bruktbutikk, fretex",
         "clothes" to "klaer, sko, sport, sportsbutikk, skredder, mote",
         "home" to "mobler, bygg, jernvare, hagesenter, blomster, interior, rorlegger, elektriker, forsikring, strom, bredband, borettslag, sameie, husleie, studentsamskipnaden, studentbolig, studentboliger, kommune",
         "health" to "apotek, apoteket, lege, legesenter, legekontor, legevakt, tannlege, tannlegene, tannhelse, frisor, barber, optiker, optikk, fysioterapi, fysioterapeut, kiropraktor, psykolog, sykehus, trening, treningssenter, gym, fitness, hudpleie, spa",
         "fun" to "kino, konsert, teater, museum, bowling, billett, billetter, svommehall, klatresenter, klatring, minigolf, festival, alpinsenter, samfundet, studentersamfundet",
         "travel" to "hotell, hotel, hostel, camping, airlines, airways, flyreiser, reisebyra, turisthytte",
         "gifts" to "gaver, gavebutikk, gullsmed, innsamling",
+        "gambling" to "casino, kasino, tipping, betting, bingo, lotteri, poker, spillehall",
+        "savings" to "sparing, sparekonto, bsu, aksjesparekonto",
+        "education" to "semesteravgift, studieavgift, universitet, hogskole, folkehogskole, kjoreskole, trafikkskole, trafikkskolen",
+        "children" to "barnehage, barnehagen, babyutstyr",
+        "pets" to "dyrlege, dyrlegen, dyreklinikk, dyrebutikk, dyresykehus, hundesalong",
+        "hobbies" to "hobby, garn, musikkutstyr, modellbygg",
     )
 
     /** For names written as one word, such as "Grillrestaurant" and "Torgapoteket". */

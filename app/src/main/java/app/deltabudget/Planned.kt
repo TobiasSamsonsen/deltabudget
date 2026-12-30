@@ -29,7 +29,8 @@ internal fun Settings.planned(due: Due, day: LocalDate, time: Long, by: String):
     return tx.copy(status = plannedStatus(tx))
 }
 
-private fun Settings.plannedStatus(tx: Tx) = if (rules.any { it.matches(tx) }) Status.EXCLUDED else Status.COUNTED
+private fun Settings.plannedStatus(tx: Tx) =
+    if (rules.any { it.matches(tx) } || Categorizer(this, Ledger(emptyList())).counts(tx) == false) Status.EXCLUDED else Status.COUNTED
 
 /** What to change to be up to date. [changed] are as they are to be. */
 class Plan(val settings: Settings, val changed: List<Tx>, val removed: List<Tx>, val new: List<Tx>) {

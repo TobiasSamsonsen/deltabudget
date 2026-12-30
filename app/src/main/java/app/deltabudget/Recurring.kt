@@ -208,13 +208,13 @@ fun due(settings: Settings, ledger: Ledger, categorizer: Categorizer, today: Loc
         val after = own.filterNot(::isSettled).maxOfOrNull { tx -> days[tx.id]?.let(r::firstAfter) ?: r.next(tx) }
         val next = generateSequence(after ?: r.next(null), r::firstAfter).first { it !in skipped }
         val counts = if (last != null && last.time > r.outsideUntil) last.status == Status.COUNTED
-            else settings.rules.none { it.matches(last ?: unseen(r)) }
+            else (last ?: unseen(r)).let { tx -> settings.rules.none { it.matches(tx) } && categorizer.counts(tx) != false }
         Due(r, own, next, r.expected(own), counts, today > next, today > next.plusDays(r.every.late.toLong()), days, skipped)
     }.sortedWith(compareBy({ it.isLost }, { it.next }))
 }
 
 /** What the exclusions are to look at when there has been no payment yet. */
-internal fun unseen(r: Recurring) = Tx(0, 0, r.amount, false, r.name, MANUAL, "", "", "", Status.COUNTED)
+internal fun unseen(r: Recurring) = Tx(0, 0, r.amount, false, r.name, MANUAL, "", "", "", Status.COUNTED, category = r.category)
 
 /**
  * The payments that belong to each of [all], by its id. The price is followed from one payment to the next, both

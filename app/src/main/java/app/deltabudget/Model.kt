@@ -231,6 +231,8 @@ data class Settings(
     val belongs: Map<Long, Long> = emptyMap(),
     /** False from before 1.6.4, when the budget of the first month was made larger to have room for the bills; see [withBillsFirst]. */
     val billsFirst: Boolean = false,
+    /** False until it has been seen to that [categories] has those that came after 1.7; see [withNewCategories]. */
+    val hasNewCategories: Boolean = false,
 ) {
     fun budgetFor(month: YearMonth): Long =
         budgets.filterKeys { it <= month.toString() }.maxByOrNull { it.key }?.value

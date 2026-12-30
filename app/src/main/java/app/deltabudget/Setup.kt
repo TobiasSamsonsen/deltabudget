@@ -39,7 +39,8 @@ fun Setup.applied(settings: Settings, ledger: Ledger, today: LocalDate): Applied
     val rules = dues.flatMap(new::keptOutBy).distinct()
     val inside = dues.associate { it.of.id to it.inside() }
     new = new.copy(rules = new.rules - rules.toSet(), recurring = new.recurring.map { inside[it.id] ?: it })
-    val counted = dues.flatMap { it.payments }.filter { it.status == Status.EXCLUDED && settings.monthOf(it.time.toDate()) >= month }
+    val categorizer = Categorizer(new, ledger)
+    val counted = dues.flatMap { it.payments }.filter { it.status == Status.EXCLUDED && settings.monthOf(it.time.toDate()) >= month && categorizer.counts(it) != false }
     val changed = counted.map { it.id }.toSet()
     val after = if (changed.isEmpty()) ledger else Ledger(ledger.txs.map { if (it.id in changed) it.copy(status = Status.COUNTED) else it })
     var covered = 0L

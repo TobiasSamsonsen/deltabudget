@@ -153,7 +153,8 @@ fun TxRow(tx: Tx, ledger: Ledger, onClick: (Tx) -> Unit, showDay: Boolean = fals
         if (!isSplit) null else if (part != null) "Part of ${money(tx.amount, ore = true)}" else "Split",
     )
     ListItem(
-        headlineContent = { Text(tx.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        // Another app can have told who it was.
+        headlineContent = { Text(categorizing.of.name(tx), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingContent = {
             // Until it is settled that there was a payment, there is nothing to categorise.
             val canChange = tx.status == Status.COUNTED || tx.status == Status.EXCLUDED
